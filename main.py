@@ -205,6 +205,22 @@ def get_practice_locations():
     return list(DEFAULT_PRACTICE_LOCATIONS)
 
 
+def years_dropdown(label, value):
+    # ★楽器歴を 0〜30年 から選ぶドロップダウン
+    return ft.Dropdown(
+        label=f"{label}（年）",
+        width=350,
+        value=None if value is None else str(value),
+        options=[
+            ft.dropdown.Option(
+                key=str(y),
+                text="未経験（0年）" if y == 0 else f"{y}年",
+            )
+            for y in range(0, 31)
+        ],
+    )
+
+
 def get_all_users():
     # 部員一覧を (id, データ) のリストで返す（学年→あだ名順）
     users = [(doc.id, doc.to_dict()) for doc in db.collection("users").get()]
@@ -728,21 +744,9 @@ def main(page: ft.Page):
         )
 
         # ★新規：フルート歴・ピッコロ歴（年数）
-        flute_years_field = ft.TextField(
-            label="フルート歴（年）",
-            hint_text="例：10",
-            width=350,
-            keyboard_type=ft.KeyboardType.NUMBER,
-            input_filter=ft.NumbersOnlyInputFilter(),
-        )
-
-        piccolo_years_field = ft.TextField(
-            label="ピッコロ歴（年）",
-            hint_text="未経験なら 0",
-            width=350,
-            keyboard_type=ft.KeyboardType.NUMBER,
-            input_filter=ft.NumbersOnlyInputFilter(),
-        )
+        # （入力ではなく、0〜30年から選ぶ方式）
+        flute_years_field = years_dropdown("フルート歴", None)
+        piccolo_years_field = years_dropdown("ピッコロ歴", None)
 
         signup_email = ft.TextField(
             label="メールアドレス",
@@ -792,12 +796,12 @@ def main(page: ft.Page):
                 signup_message.color = ft.Colors.RED
 
             elif (flute_years_field.value or "") == "":
-                signup_message.value = "フルート歴を入力してください！"
+                signup_message.value = "フルート歴を選んでください！"
                 signup_message.color = ft.Colors.RED
 
             elif (piccolo_years_field.value or "") == "":
                 signup_message.value = (
-                    "ピッコロ歴を入力してください！（未経験なら 0）"
+                    "ピッコロ歴を選んでください！（未経験なら「未経験」）"
                 )
                 signup_message.color = ft.Colors.RED
 
@@ -2352,21 +2356,11 @@ def main(page: ft.Page):
         user = db.collection("users").document(current_user_id).get()
         user_data = user.to_dict() if user.exists else {}
 
-        flute_field = ft.TextField(
-            label="フルート歴（年）",
-            value=str(user_data.get("flute_years", "")),
-            width=350,
-            keyboard_type=ft.KeyboardType.NUMBER,
-            input_filter=ft.NumbersOnlyInputFilter(),
+        flute_field = years_dropdown(
+            "フルート歴", user_data.get("flute_years")
         )
-
-        piccolo_field = ft.TextField(
-            label="ピッコロ歴（年）",
-            hint_text="未経験なら 0",
-            value=str(user_data.get("piccolo_years", "")),
-            width=350,
-            keyboard_type=ft.KeyboardType.NUMBER,
-            input_filter=ft.NumbersOnlyInputFilter(),
+        piccolo_field = years_dropdown(
+            "ピッコロ歴", user_data.get("piccolo_years")
         )
 
         message = ft.Text("", size=14)
@@ -2374,7 +2368,7 @@ def main(page: ft.Page):
         def save(e):
 
             if not flute_field.value or not piccolo_field.value:
-                message.value = "両方入力してください！（未経験なら 0）"
+                message.value = "両方選んでください！（未経験なら「未経験」）"
                 message.color = ft.Colors.RED
 
             elif int(piccolo_field.value) > int(flute_field.value):
