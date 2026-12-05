@@ -934,6 +934,7 @@ def main(page: ft.Page):
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=20,
                 scroll=ft.ScrollMode.AUTO,
+                expand=True,
             )
         )
 
@@ -1254,6 +1255,7 @@ def main(page: ft.Page):
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=10,
                 scroll=ft.ScrollMode.AUTO,
+                expand=True,
             )
         )
 
@@ -1352,6 +1354,7 @@ def main(page: ft.Page):
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=10,
                 scroll=ft.ScrollMode.AUTO,
+                expand=True,
             )
         )
 
@@ -1459,6 +1462,7 @@ def main(page: ft.Page):
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=10,
                 scroll=ft.ScrollMode.AUTO,
+                expand=True,
             )
         )
 
@@ -1542,6 +1546,8 @@ def main(page: ft.Page):
                 ],
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=15,
+                scroll=ft.ScrollMode.AUTO,
+                expand=True,
             )
         )
 
@@ -1584,6 +1590,8 @@ def main(page: ft.Page):
                 controls=[title, *buttons, back_button],
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=20,
+                scroll=ft.ScrollMode.AUTO,
+                expand=True,
             )
         )
 
@@ -1688,6 +1696,7 @@ def main(page: ft.Page):
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=10,
                 scroll=ft.ScrollMode.AUTO,
+                expand=True,
             )
         )
 
@@ -1948,6 +1957,7 @@ def main(page: ft.Page):
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=15,
                 scroll=ft.ScrollMode.AUTO,
+                expand=True,
             )
         )
 
@@ -2073,6 +2083,7 @@ def main(page: ft.Page):
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=15,
                 scroll=ft.ScrollMode.AUTO,
+                expand=True,
             )
         )
 
@@ -2275,6 +2286,7 @@ def main(page: ft.Page):
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=15,
                 scroll=ft.ScrollMode.AUTO,
+                expand=True,
             )
         )
 
@@ -2341,6 +2353,7 @@ def main(page: ft.Page):
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=15,
                 scroll=ft.ScrollMode.AUTO,
+                expand=True,
             )
         )
 
@@ -2419,6 +2432,7 @@ def main(page: ft.Page):
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=12,
                 scroll=ft.ScrollMode.AUTO,
+                expand=True,
             )
         )
 
