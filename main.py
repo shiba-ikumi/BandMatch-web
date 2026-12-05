@@ -19,9 +19,15 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 # ★自分のPCの鍵の場所（test_firebase.py と同じパスにする）
 KEY_PATH = r"C:\Users\zibat\Downloads\bandmatch2-f6a16-firebase-adminsdk-fbsvc-e2a688a715.json"
 
+# Render では「Secret Files」に置いた鍵が /etc/secrets/ に入る
+RENDER_KEY_PATH = "/etc/secrets/firebase-key.json"
+
 if os.path.exists(KEY_PATH):
     # 自分のPCで動かすとき
     firebase_admin.initialize_app(credentials.Certificate(KEY_PATH))
+elif os.path.exists(RENDER_KEY_PATH):
+    # Render で動かすとき
+    firebase_admin.initialize_app(credentials.Certificate(RENDER_KEY_PATH))
 else:
     # Cloud Run で動かすとき（鍵なしで自動認証）
     firebase_admin.initialize_app()
@@ -3063,9 +3069,14 @@ def main(page: ft.Page):
 # ==========================================
 
 if __name__ == "__main__":
+    # Cloud Run では PORT が自動で設定されるので、
+    # 外からのアクセスを受けられるよう 0.0.0.0 で待ち受ける
+    on_cloud = "PORT" in os.environ
+
     ft.run(
         main,
         assets_dir="assets",
         view=ft.AppView.WEB_BROWSER,
+        host="0.0.0.0" if on_cloud else None,
         port=int(os.environ.get("PORT", 8550)),
     )
