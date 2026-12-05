@@ -1,2 +1,5 @@
 flet[all]==0.85.2
+# fletのWebサーバーは新しいFastAPIだと起動しないので、バージョンを固定
+fastapi<0.144
 firebase-admin
+scipy
