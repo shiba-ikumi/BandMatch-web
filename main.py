@@ -1,6 +1,6 @@
 import flet as ft
+import flet.canvas as cv
 import datetime
-import base64
 import calendar
 import hashlib
 import hmac
@@ -104,18 +104,10 @@ RED = "#B23A32"
 LINE = "#D9DEEA"       # 枠線
 PALE = "#F3F5FA"       # 薄い背景
 
-# ★背景のドットグリッド（ドット1個ぶんの小さな画像。これを敷きつめる）
-DOT_TILE = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAYAAACM/rhtAAABTElEQVR4nO2XvUrE"
-    "QBSFvzFxG19IRRTxBRREsfDRxFoEX0BEC5Fl2cbCxlrQXmxWk9icgRDWH3LGNcUc"
-    "GBLm3sx8JHPuTML4/okha+m/AX5SBnSVAV1lQFcZ0FUGdDV4wDLhWAUQdN8Ata6W"
-    "UgBGqOqLmAXpArYBNoA1jTkFLhWzIB3AoLYCnAAHnfgVcAw8a63XfSZxTBI06ang"
-    "PjptB7gARq38hQEWglsH9oF39ZWtNgNWgT3lFosEjG9js7XOum8oftbtnnNYgFHl"
-    "LwxgGbEvYIQaa4x5kI1idwZfb8BKz14DN8Cy1lw0yEx9j8C5cufVyT8DjKqBI+BW"
-    "bo0GGQEPwC7wqtxetdBZH7WM8QJsAYcq1gUwAc6AN6cGAoQEP+7f7RQWHIn24lhm"
-    "unWucuFIeJppZI7kGvx5MAO6yoCuMqCrDOgqA7oaPOAn6i5CwNzM84kAAAAASUVO"
-    "RK5CYII="
-)
+# ★背景のドットグリッド（ここを変えると濃さ・細かさが変わる）
+DOT_COLOR = "#C8D1E4"
+DOT_SIZE = 2      # ドットの直径
+DOT_GAP = 10      # ドットの間隔
 
 TEXT_MAIN = "#0B1026"  # ほぼ黒の紺
 TEXT_SUB = "#3A4260"
@@ -844,16 +836,53 @@ def main(page: ft.Page):
     # ==========================================
 
     page.title = "BandMatch"
-    page.bgcolor = ft.Colors.TRANSPARENT
-    page.decoration = ft.BoxDecoration(
-        bgcolor=ft.Colors.WHITE,
-        image=ft.DecorationImage(
-            src=DOT_TILE,
-            repeat=ft.ImageRepeat.REPEAT,
-            alignment=ft.Alignment(-1, -1),
-            scale=4,  # 40pxの画像を10px間隔で並べる（スマホでもくっきり）
-        ),
-    )
+    page.bgcolor = ft.Colors.WHITE
+    page.padding = 0
+
+    # ★背景にドットを描いて、その上に画面の中身をのせる
+    # （画像を並べる方法だと、iPhoneのSafariでは表示されないため、
+    # 　「点線」を横に何本も引いてドットに見せている）
+    def dot_background():
+        paint = ft.Paint(
+            color=DOT_COLOR,
+            stroke_width=DOT_SIZE,
+            stroke_cap=ft.StrokeCap.ROUND,
+            stroke_dash_pattern=[0.01, DOT_GAP - 0.01],
+            style=ft.PaintingStyle.STROKE,
+        )
+        half = DOT_GAP / 2
+        return cv.Canvas(
+            shapes=[
+                cv.Line(half, y + half, 2600, y + half, paint=paint)
+                for y in range(0, 1600, DOT_GAP)
+            ],
+            left=0,
+            top=0,
+            right=0,
+            bottom=0,
+        )
+
+    def show_screen(content):
+        page.add(
+            ft.Stack(
+                [
+                    dot_background(),
+                    ft.Container(
+                        content=ft.Column(
+                            [content],
+                            alignment=page.vertical_alignment,
+                            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                        padding=10,
+                        left=0,
+                        top=0,
+                        right=0,
+                        bottom=0,
+                    ),
+                ],
+                expand=True,
+            )
+        )
 
     # ★スマホがダークモードだと文字が薄い灰色になり、
     # 　パステルの背景で読めなくなるので、常にライトモードにする
@@ -1072,7 +1101,7 @@ def main(page: ft.Page):
             on_click=lambda e: show_signup(),
         )
 
-        page.add(
+        show_screen(
             ft.Column(
                 controls=[
                     title,
@@ -1320,7 +1349,7 @@ def main(page: ft.Page):
             on_click=lambda e: show_login(),
         )
 
-        page.add(
+        show_screen(
             ft.Column(
                 controls=[
                     title,
@@ -1567,7 +1596,7 @@ def main(page: ft.Page):
             on_click=lambda e: show_menu(),
         )
 
-        page.add(
+        show_screen(
             ft.Column(
                 controls=[
                     admin_title,
@@ -1787,7 +1816,7 @@ def main(page: ft.Page):
             camp_card("summer"),
         ]
 
-        page.add(
+        show_screen(
             ft.Column(
                 controls=controls,
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
@@ -1911,7 +1940,7 @@ def main(page: ft.Page):
             )
         )
 
-        page.add(
+        show_screen(
             ft.Column(
                 controls=controls,
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
@@ -2158,7 +2187,7 @@ def main(page: ft.Page):
         else:
             table = ft.Text("この月の練習はまだ登録されていません", size=14)
 
-        page.add(
+        show_screen(
             ft.Column(
                 controls=[
                     ft.Text(
@@ -2301,7 +2330,7 @@ def main(page: ft.Page):
             )
         )
 
-        page.add(
+        show_screen(
             ft.Column(
                 controls=controls,
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
@@ -2362,7 +2391,7 @@ def main(page: ft.Page):
 
             page.update()
 
-        page.add(
+        show_screen(
             ft.Column(
                 controls=[
                     ft.Text(
@@ -2428,7 +2457,7 @@ def main(page: ft.Page):
                 )
             )
 
-        page.add(
+        show_screen(
             ft.Column(
                 controls=[title, *buttons],
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
@@ -2533,7 +2562,7 @@ def main(page: ft.Page):
             on_click=lambda e: show_events(),
         )
 
-        page.add(
+        show_screen(
             ft.Column(
                 controls=[
                     title,
@@ -2808,7 +2837,7 @@ def main(page: ft.Page):
                 )
             )
 
-        page.add(
+        show_screen(
             ft.Column(
                 controls=[
                     title,
@@ -2942,7 +2971,7 @@ def main(page: ft.Page):
             on_click=lambda e: show_song_detail(song_id, event_type),
         )
 
-        page.add(
+        show_screen(
             ft.Column(
                 controls=[
                     ft.Text(
@@ -3198,7 +3227,7 @@ def main(page: ft.Page):
             on_click=lambda e: show_song_detail(song_id, event_type),
         )
 
-        page.add(
+        show_screen(
             ft.Column(
                 controls=[
                     ft.Text(
@@ -3323,7 +3352,7 @@ def main(page: ft.Page):
             on_click=lambda e: show_song_detail(song_id, event_type),
         )
 
-        page.add(
+        show_screen(
             ft.Column(
                 controls=[
                     ft.Text(
@@ -3385,7 +3414,7 @@ def main(page: ft.Page):
 
             page.update()
 
-        page.add(
+        show_screen(
             ft.Column(
                 controls=[
                     ft.Text(
@@ -3492,7 +3521,7 @@ def main(page: ft.Page):
             item(ft.Icons.LOGOUT, "ログアウト", lambda e: show_login())
         )
 
-        page.add(
+        show_screen(
             ft.Column(
                 controls=controls,
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
@@ -4360,7 +4389,7 @@ def main(page: ft.Page):
             border=ft.Border.all(1, LINE),
         )
 
-        page.add(
+        show_screen(
             ft.Column(
                 controls=[
                     header,
