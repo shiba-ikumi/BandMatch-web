@@ -1,5 +1,6 @@
 import flet as ft
 import datetime
+import base64
 import calendar
 import hashlib
 import hmac
@@ -94,14 +95,97 @@ CAMP_LABELS = {
 # ★新規：ホーム画面のデザイン用
 CONTENT_WIDTH = 360
 
+# ==========================================
+# ★デザインの色（白ベース × 紺）。ここを変えると全体の色が変わる
+# ==========================================
+NAVY = "#1B2559"
+SKY = "#5BA4CF"
+RED = "#B23A32"
+LINE = "#D9DEEA"       # 枠線
+PALE = "#F3F5FA"       # 薄い背景
+
+# ★背景のドットグリッド（ドット1個ぶんの小さな画像。これを敷きつめる）
+DOT_TILE = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAYAAACM/rhtAAABTElEQVR4nO2XvUrE"
+    "QBSFvzFxG19IRRTxBRREsfDRxFoEX0BEC5Fl2cbCxlrQXmxWk9icgRDWH3LGNcUc"
+    "GBLm3sx8JHPuTML4/okha+m/AX5SBnSVAV1lQFcZ0FUGdDV4wDLhWAUQdN8Ata6W"
+    "UgBGqOqLmAXpArYBNoA1jTkFLhWzIB3AoLYCnAAHnfgVcAw8a63XfSZxTBI06ang"
+    "PjptB7gARq38hQEWglsH9oF39ZWtNgNWgT3lFosEjG9js7XOum8oftbtnnNYgFHl"
+    "LwxgGbEvYIQaa4x5kI1idwZfb8BKz14DN8Cy1lw0yEx9j8C5cufVyT8DjKqBI+BW"
+    "bo0GGQEPwC7wqtxetdBZH7WM8QJsAYcq1gUwAc6AN6cGAoQEP+7f7RQWHIn24lhm"
+    "unWucuFIeJppZI7kGvx5MAO6yoCuMqCrDOgqA7oaPOAn6i5CwNzM84kAAAAASUVO"
+    "RK5CYII="
+)
+
+TEXT_MAIN = "#0B1026"  # ほぼ黒の紺
+TEXT_SUB = "#3A4260"
+TEXT_WARN = RED        # 未回答・未保存のお知らせ
+TEXT_OK = "#1B6B3A"    # 登録済み・保存完了
+
 # カレンダーの色（自分の出欠）。None は未回答
 STATUS_COLORS = {
-    None: "#FFE0B2",
-    "出席": "#C8E6C9",
-    "遅刻": "#FFF59D",
-    "早退": "#FFF59D",
-    "欠席": "#FFCDD2",
+    None: "#FFFFFF",
+    "出席": NAVY,
+    "遅刻": "#F2B84B",
+    "早退": SKY,
+    "欠席": RED,
 }
+
+# 上の色の上にのせる文字の色
+STATUS_TEXT_COLORS = {
+    None: RED,
+    "出席": "#FFFFFF",
+    "遅刻": TEXT_MAIN,
+    "早退": TEXT_MAIN,
+    "欠席": "#FFFFFF",
+}
+
+# ★色だけに頼らず、文字でも出欠がわかるようにする
+STATUS_MARKS = {
+    None: "未",
+    "出席": "出",
+    "遅刻": "遅",
+    "早退": "早",
+    "欠席": "欠",
+}
+
+WEEKDAYS = "月火水木金土日"
+
+
+def status_with_time(attendance):
+    # ★例：「遅刻（19:00 到着予定）」。attendance は出欠のデータ（無ければ None）
+    if not attendance:
+        return "未回答"
+
+    status = attendance.get("status", "")
+
+    if status not in ("遅刻", "早退"):
+        return status
+
+    time = attendance.get("time")
+
+    if not time:
+        return f"{status}（時間未入力）"
+    if time == "未定":
+        return f"{status}（時間は未定）"
+    if status == "遅刻":
+        return f"{status}（{time} 到着予定）"
+    return f"{status}（{time} に早退予定）"
+
+
+def time_choices(start_time, end_time):
+    # ★練習の開始〜終了の間を15分刻みで（両端は除く）
+    def minutes(text):
+        h, m = text.split(":")
+        return int(h) * 60 + int(m)
+
+    try:
+        start, end = minutes(start_time), minutes(end_time)
+    except ValueError:
+        start, end = 7 * 60, 23 * 60
+
+    first = (start // 15 + 1) * 15
+    return [f"{t // 60:02d}:{t % 60:02d}" for t in range(first, end, 15)]
 
 
 def default_categories(event_type):
@@ -208,6 +292,8 @@ def get_practice_locations():
 def years_dropdown(label, value):
     # ★楽器歴を 0〜30年 から選ぶドロップダウン
     return ft.Dropdown(
+        filled=True,
+        fill_color=ft.Colors.WHITE,
         label=f"{label}（年）",
         width=350,
         value=None if value is None else str(value),
@@ -267,6 +353,53 @@ def get_camp_attendance(camp_type, user_id):
     )
 
     return bool(doc.to_dict().get("attending")) if doc.exists else False
+
+
+# ★合宿の日程（管理者が設定）。未設定なら (None, 7) を返す
+DEFAULT_CAMP_DAYS = 7
+
+
+def get_camp_schedule(camp_type):
+    doc = db.collection("settings").document("camp").get()
+    data = (doc.to_dict() or {}).get(camp_type) if doc.exists else None
+
+    if not data:
+        return None, DEFAULT_CAMP_DAYS
+
+    start = datetime.datetime.strptime(data["start"], "%Y/%m/%d").date()
+    return start, int(data["days"])
+
+
+def camp_day_label(start, day):
+    # 日程が設定されていれば「2日目（3/5 金）」、なければ「2日目」
+    if start is None:
+        return f"{day}日目"
+    d = start + datetime.timedelta(days=day - 1)
+    return f"{day}日目（{d.month}/{d.day} {WEEKDAYS[d.weekday()]}）"
+
+
+def camp_schedule_text(camp_type):
+    start, days = get_camp_schedule(camp_type)
+    if start is None:
+        return "日程：まだ設定されていません"
+    end = start + datetime.timedelta(days=days - 1)
+    return (
+        f"日程：{start.month}/{start.day}（{WEEKDAYS[start.weekday()]}）"
+        f"〜{end.month}/{end.day}（{WEEKDAYS[end.weekday()]}）"
+    )
+
+
+def camp_period_text(data, start):
+    # 途中参加・途中帰りの人だけ「2日目から」「3日目まで」を返す（全日なら空文字）
+    arrive = data.get("arrive_day") or 1
+    leave = data.get("leave_day")
+
+    texts = []
+    if arrive > 1:
+        texts.append(f"{camp_day_label(start, arrive)}から")
+    if leave:
+        texts.append(f"{camp_day_label(start, leave)}まで")
+    return " ".join(texts)
 
 
 # ==========================================
@@ -352,6 +485,7 @@ def experience_fit(user_data, piccolo, difficulty):
 #    → 一人の第1希望のために二人が第4希望になる、
 #      といった偏りを全体で見て避けられる
 # 2) 定員から溢れた人・希望が全部入れない人は「降り」
+#    「降り」を希望した人は、それより下の希望には入れない
 # 3) 合宿に1人も来ない人しかいないパートができた場合、
 #    そのパートを希望していた合宿参加者と入れ替える
 #
@@ -390,12 +524,17 @@ def auto_assign_song(song_id, event_type):
 
     camp_ok_map = {}
     score_map = {}   # (user_id, (楽器, 分割)) → スコア
-    detail_map = {}  # 管理者プレビュー用の内訳
+    detail_map = {}  # 点数の内訳（理由の表示に使う）
+    user_map = {}
+    too_hard = set()  # 難易度に対して経験が足りず、対象外にした希望
+    swapped = set()   # 合宿の調整で入れ替わった人
 
     for user_id in user_ids:
 
         user_doc = db.collection("users").document(user_id).get()
         user_data = user_doc.to_dict() if user_doc.exists else {}
+
+        user_map[user_id] = user_data
 
         grade_score = GRADE_WEIGHT.get(user_data.get("grade", ""), 0) / 4
         attendance_rate = calculate_attendance_rate(user_id)
@@ -403,20 +542,25 @@ def auto_assign_song(song_id, event_type):
         camp_ok = get_camp_attendance(camp_type, user_id)
         camp_ok_map[user_id] = camp_ok
 
-        for choice in user_prefs[user_id]:
+        for choice in sorted(user_prefs[user_id], key=lambda c: c["rank"]):
 
             rank = choice["rank"]
             instrument = choice["instrument"]
             division = choice["division"]
 
+            # ★「降り」の希望を優先する
+            # 降りより下に書いたパートには、空きがあっても入れない
+            # （第1希望が降りなら必ず降り。第2希望が降りなら、
+            # 　第1希望に入れなかったときは降り）
             if division == "降り":
-                continue
+                break
 
             piccolo = is_piccolo_part(instrument, division)
             difficulty = part_difficulty(song, instrument, division)
             fit = experience_fit(user_data, piccolo, difficulty)
 
             if difficulty >= HARD_DIFFICULTY and fit < MIN_FIT_FOR_HARD:
+                too_hard.add((user_id, (instrument, division)))
                 continue
 
             pref_score = max(4 - rank, 0) / 3
@@ -433,8 +577,11 @@ def auto_assign_song(song_id, event_type):
             detail_map[(user_id, key)] = {
                 "rank": rank,
                 "attendance": attendance_rate,
+                "pref": pref_score,
                 "fit": fit,
+                "grade": grade_score,
                 "difficulty": difficulty,
+                "piccolo": piccolo,
             }
 
     # 行 = 部員、列 = 席 ＋ 部員の人数ぶんの「降り」
@@ -482,6 +629,16 @@ def auto_assign_song(song_id, event_type):
             if camp_ok_map.get(uid)
             and (uid, key) in score_map
             and assigned[uid] != key
+            # ★今のパートで唯一の合宿参加者は動かさない
+            # （動かすと、今度はそのパートに合宿参加者がいなくなる）
+            and (
+                assigned[uid][1] == "降り"
+                or any(
+                    camp_ok_map.get(m)
+                    for m in slot_members[assigned[uid]]
+                    if m != uid
+                )
+            )
         ]
 
         if not swap_in:
@@ -509,13 +666,142 @@ def auto_assign_song(song_id, event_type):
 
         assigned[uid_new] = key
         assigned[uid_out] = out_key
+        swapped.update((uid_new, uid_out))
 
-    details = {
-        uid: detail_map.get((uid, key))
-        for uid, key in assigned.items()
+    reasons = {
+        uid: build_reason(
+            uid,
+            assigned,
+            user_prefs[uid],
+            user_map[uid],
+            seats,
+            score_map,
+            detail_map,
+            too_hard,
+            swapped,
+        )
+        for uid in assigned
     }
 
-    return assigned, details
+    return assigned, reasons
+
+
+# ==========================================
+# ★割り振りの理由を文章にする
+# 本人にも見せるので、他の人の名前や点数は入れない
+# ==========================================
+
+MAX_SCORE = (
+    WEIGHT_ATTENDANCE + WEIGHT_PREFERENCE + WEIGHT_EXPERIENCE + WEIGHT_GRADE
+)
+
+
+def part_label(instrument, division):
+    return "降り" if division == "降り" else f"{instrument} {division}"
+
+
+def build_reason(
+    uid, assigned, choices, user, seats, score_map, detail_map,
+    too_hard, swapped,
+):
+
+    key = assigned[uid]
+    detail = detail_map.get((uid, key))
+    ranks = {(c["instrument"], c["division"]): c["rank"] for c in choices}
+    my_rank = ranks.get(key)
+
+    lines = []
+
+    if uid in swapped:
+        lines.append(
+            "合宿に参加できる人が各パートに1人は必要なため、"
+            "調整でこのパートになりました"
+        )
+
+    if detail:
+        lines.append(
+            f"第{detail['rank']}希望のパートです"
+            f"（総合点 {score_map[(uid, key)]:.1f}／{MAX_SCORE}点）"
+        )
+
+        lines.append(
+            f"・出席率 {detail['attendance']:.0%}"
+            f" → {detail['attendance'] * WEIGHT_ATTENDANCE:.1f}"
+            f"／{WEIGHT_ATTENDANCE}点"
+        )
+        lines.append(
+            f"・希望度 第{detail['rank']}希望"
+            f" → {detail['pref'] * WEIGHT_PREFERENCE:.1f}"
+            f"／{WEIGHT_PREFERENCE}点"
+        )
+
+        piccolo = detail["piccolo"]
+        name = "ピッコロ" if piccolo else "フルート"
+        years = user.get("piccolo_years" if piccolo else "flute_years")
+        needed = (PICCOLO_YEARS_NEEDED if piccolo else FLUTE_YEARS_NEEDED).get(
+            detail["difficulty"], 0
+        )
+        experience = (
+            "楽器歴が未登録のため半分で計算"
+            if years is None
+            else f"{name}歴{years}年（難易度{detail['difficulty']}の目安{needed}年）"
+        )
+        lines.append(
+            f"・経験 {experience}"
+            f" → {detail['fit'] * WEIGHT_EXPERIENCE:.1f}／{WEIGHT_EXPERIENCE}点"
+        )
+        lines.append(
+            f"・学年 {GRADE_LABELS.get(user.get('grade', ''), '未登録')}"
+            f" → {detail['grade'] * WEIGHT_GRADE:.1f}／{WEIGHT_GRADE}点"
+        )
+
+    # もっと上の希望にならなかった理由
+    for choice in sorted(choices, key=lambda c: c["rank"]):
+
+        wanted = (choice["instrument"], choice["division"])
+
+        if wanted == key or (my_rank and choice["rank"] > my_rank):
+            continue
+
+        capacity = seats.count(wanted)
+        holders = [u for u, k in assigned.items() if k == wanted]
+
+        if (uid, wanted) in too_hard:
+            why = "曲の難易度に対して、楽器歴が目安の半分に届かないため対象外です"
+        elif capacity == 0:
+            why = "今のパート編成にありません"
+        elif uid in swapped:
+            why = "合宿の参加者を各パートに入れる調整のためです"
+        elif len(holders) < capacity:
+            why = (
+                "合宿の調整で空きが出ましたが、自動では入れ直していません"
+                "（管理者が確認してください）"
+            )
+        elif all(
+            score_map.get((u, wanted), 0) > score_map[(uid, wanted)]
+            for u in holders
+        ):
+            why = f"定員{capacity}人が、総合点のより高い人で埋まりました"
+        else:
+            why = (
+                f"定員{capacity}人に対し、全員の合計点が一番高くなる"
+                "組み合わせを選んだ結果です"
+            )
+
+        lines.append(
+            f"第{choice['rank']}希望（{part_label(*wanted)}）に"
+            f"ならなかった理由：{why}"
+        )
+
+    if key[1] == "降り":
+        lines.insert(
+            0,
+            f"第{my_rank}希望の「降り」を優先しました"
+            if my_rank
+            else "希望したパートに入れなかったため、降りになりました",
+        )
+
+    return "\n".join(lines)
 
 
 # ==========================================
@@ -523,7 +809,7 @@ def auto_assign_song(song_id, event_type):
 # ドキュメントIDは「曲ID_ユーザーID」
 # ==========================================
 
-def commit_assignments(song_id, assigned):
+def commit_assignments(song_id, assigned, reasons):
 
     batch = db.batch()
 
@@ -540,6 +826,7 @@ def commit_assignments(song_id, assigned):
                 "user_id": user_id,
                 "instrument_name": instrument,
                 "division": division,
+                "reason": reasons.get(user_id, ""),
             },
         )
 
@@ -557,7 +844,63 @@ def main(page: ft.Page):
     # ==========================================
 
     page.title = "BandMatch"
-    page.bgcolor = "#FFFFE0"
+    page.bgcolor = ft.Colors.TRANSPARENT
+    page.decoration = ft.BoxDecoration(
+        bgcolor=ft.Colors.WHITE,
+        image=ft.DecorationImage(
+            src=DOT_TILE,
+            repeat=ft.ImageRepeat.REPEAT,
+            alignment=ft.Alignment(-1, -1),
+            scale=4,  # 40pxの画像を10px間隔で並べる（スマホでもくっきり）
+        ),
+    )
+
+    # ★スマホがダークモードだと文字が薄い灰色になり、
+    # 　パステルの背景で読めなくなるので、常にライトモードにする
+    page.theme_mode = ft.ThemeMode.LIGHT
+    page.theme = ft.Theme(
+        color_scheme=ft.ColorScheme(
+            primary=NAVY,
+            on_primary=ft.Colors.WHITE,
+            secondary_container="#E3EFF7",
+            on_secondary_container=NAVY,
+            surface=ft.Colors.WHITE,
+            surface_container_low=ft.Colors.WHITE,
+            surface_container=ft.Colors.WHITE,
+            surface_container_high=ft.Colors.WHITE,
+            surface_container_highest=PALE,
+            on_surface=TEXT_MAIN,
+            on_surface_variant=TEXT_SUB,
+            outline="#8790A8",
+            outline_variant=LINE,
+        ),
+        filled_button_theme=ft.FilledButtonTheme(
+            style=ft.ButtonStyle(
+                shape=ft.RoundedRectangleBorder(radius=14)
+            )
+        ),
+        outlined_button_theme=ft.OutlinedButtonTheme(
+            style=ft.ButtonStyle(
+                bgcolor=ft.Colors.WHITE,
+                shape=ft.RoundedRectangleBorder(radius=14)
+            )
+        ),
+    )
+
+    # ★長押しメニューなどを日本語にする
+    page.locale_configuration = ft.LocaleConfiguration(
+        supported_locales=[ft.Locale("ja", "JP")],
+        current_locale=ft.Locale("ja", "JP"),
+    )
+
+    # ★スマホで入力欄を長押ししたとき「貼り付け」が出るようにする
+    # （ブラウザ標準のメニューを切ると、アプリ側のメニューが表示される）
+    browser_menu = ft.BrowserContextMenu()
+
+    async def enable_paste_menu():
+        await browser_menu.disable()
+
+    page.run_task(enable_paste_menu)
     page.horizontal_alignment = ft.CrossAxisAlignment.CENTER
     page.vertical_alignment = ft.MainAxisAlignment.CENTER
 
@@ -569,9 +912,46 @@ def main(page: ft.Page):
     current_user_name = ""
     is_admin = False
 
+    # ==========================================
+    # ★画面の下のメニュー（ログイン中だけ表示）
+    # ==========================================
+
+    def set_nav(index):
+
+        if index is None:
+            page.navigation_bar = None
+            return
+
+        screens = [
+            show_home,
+            show_attendance_table,
+            show_events,
+            show_camp_survey,
+            show_menu,
+        ]
+
+        page.navigation_bar = ft.NavigationBar(
+            selected_index=index,
+            bgcolor=ft.Colors.WHITE,
+            elevation=8,
+            on_change=lambda e: screens[int(e.control.selected_index)](),
+            destinations=[
+                ft.NavigationBarDestination(icon=icon, label=label)
+                for icon, label in [
+                    (ft.Icons.CALENDAR_MONTH_OUTLINED, "予定"),
+                    (ft.Icons.GROUPS_OUTLINED, "みんな"),
+                    (ft.Icons.MUSIC_NOTE_OUTLINED, "イベント"),
+                    (ft.Icons.HOLIDAY_VILLAGE_OUTLINED, "合宿"),
+                    (ft.Icons.MENU, "メニュー"),
+                ]
+            ],
+        )
+
     # ★新規：難易度を選ぶドロップダウン（曲追加・パート決めで共通）
     def difficulty_dropdown(label, value, width=175):
         return ft.Dropdown(
+            filled=True,
+            fill_color=ft.Colors.WHITE,
             label=label,
             width=width,
             value=str(value or DEFAULT_DIFFICULTY),
@@ -596,20 +976,25 @@ def main(page: ft.Page):
         current_user_name = ""
         is_admin = False
 
+        set_nav(None)
         page.clean()
 
         title = ft.Text(
-            "🎺 BandMatch",
+            "BandMatch",
             size=32,
             weight=ft.FontWeight.BOLD,
         )
 
         email = ft.TextField(
+            filled=True,
+            fill_color=ft.Colors.WHITE,
             label="メールアドレス",
             width=350,
         )
 
         password = ft.TextField(
+            filled=True,
+            fill_color=ft.Colors.WHITE,
             label="パスワード",
             password=True,
             can_reveal_password=True,
@@ -629,24 +1014,28 @@ def main(page: ft.Page):
                 message.value = (
                     "メールアドレスとパスワードを入力してください！"
                 )
-                message.color = ft.Colors.RED
+                message.color = RED
 
             elif email.value == "":
                 message.value = "メールアドレスを入力してください！"
-                message.color = ft.Colors.RED
+                message.color = RED
 
             elif password.value == "":
                 message.value = "パスワードを入力してください！"
-                message.color = ft.Colors.RED
+                message.color = RED
 
             else:
 
-                docs = (
-                    db.collection("users")
-                    .where(filter=eq("email", email.value))
-                    .limit(1)
-                    .get()
-                )
+                docs = []
+
+                # ★コピペで前後に空白が入っていてもログインできるようにする
+                for address in (email.value, email.value.strip()):
+                    docs = docs or (
+                        db.collection("users")
+                        .where(filter=eq("email", address))
+                        .limit(1)
+                        .get()
+                    )
 
                 if docs and verify_password(
                     password.value, docs[0].to_dict().get("password")
@@ -665,11 +1054,11 @@ def main(page: ft.Page):
                     message.value = (
                         "メールアドレスまたはパスワードが違います"
                     )
-                    message.color = ft.Colors.RED
+                    message.color = RED
 
             page.update()
 
-        login_button = ft.ElevatedButton(
+        login_button = ft.FilledButton(
             "ログイン",
             width=350,
             height=50,
@@ -706,10 +1095,11 @@ def main(page: ft.Page):
 
     def show_signup():
 
+        set_nav(None)
         page.clean()
 
         title = ft.Text(
-            "🎺 BandMatch",
+            "BandMatch",
             size=32,
             weight=ft.FontWeight.BOLD,
         )
@@ -720,6 +1110,8 @@ def main(page: ft.Page):
         )
 
         grade_dropdown = ft.Dropdown(
+            filled=True,
+            fill_color=ft.Colors.WHITE,
             label="学年",
             width=350,
             options=[
@@ -732,12 +1124,16 @@ def main(page: ft.Page):
         )
 
         name_field = ft.TextField(
+            filled=True,
+            fill_color=ft.Colors.WHITE,
             label="氏名",
             hint_text="山田 太郎",
             width=350,
         )
 
         nickname_field = ft.TextField(
+            filled=True,
+            fill_color=ft.Colors.WHITE,
             label="あだ名",
             hint_text="たろちゃん",
             width=350,
@@ -749,11 +1145,15 @@ def main(page: ft.Page):
         piccolo_years_field = years_dropdown("ピッコロ歴", None)
 
         signup_email = ft.TextField(
+            filled=True,
+            fill_color=ft.Colors.WHITE,
             label="メールアドレス",
             width=350,
         )
 
         signup_password = ft.TextField(
+            filled=True,
+            fill_color=ft.Colors.WHITE,
             label="パスワード",
             password=True,
             can_reveal_password=True,
@@ -761,6 +1161,8 @@ def main(page: ft.Page):
         )
 
         signup_password_confirm = ft.TextField(
+            filled=True,
+            fill_color=ft.Colors.WHITE,
             label="パスワード（確認）",
             password=True,
             can_reveal_password=True,
@@ -769,6 +1171,8 @@ def main(page: ft.Page):
 
         # ★新規：サークルの合言葉
         passcode_field = ft.TextField(
+            filled=True,
+            fill_color=ft.Colors.WHITE,
             label="サークルの合言葉",
             hint_text="部員から教えてもらった合言葉",
             password=True,
@@ -783,51 +1187,54 @@ def main(page: ft.Page):
 
         def create_account(e):
 
+            # ★コピペで前後に入った空白を取りのぞく
+            signup_email.value = (signup_email.value or "").strip()
+
             if grade_dropdown.value is None:
                 signup_message.value = "学年を選択してください！"
-                signup_message.color = ft.Colors.RED
+                signup_message.color = RED
 
             elif name_field.value == "":
                 signup_message.value = "氏名を入力してください！"
-                signup_message.color = ft.Colors.RED
+                signup_message.color = RED
 
             elif nickname_field.value == "":
                 signup_message.value = "あだ名を入力してください！"
-                signup_message.color = ft.Colors.RED
+                signup_message.color = RED
 
             elif (flute_years_field.value or "") == "":
                 signup_message.value = "フルート歴を選んでください！"
-                signup_message.color = ft.Colors.RED
+                signup_message.color = RED
 
             elif (piccolo_years_field.value or "") == "":
                 signup_message.value = (
                     "ピッコロ歴を選んでください！（未経験なら「未経験」）"
                 )
-                signup_message.color = ft.Colors.RED
+                signup_message.color = RED
 
             elif int(piccolo_years_field.value) > int(flute_years_field.value):
                 signup_message.value = (
                     "ピッコロ歴がフルート歴より長くなっています！"
                 )
-                signup_message.color = ft.Colors.RED
+                signup_message.color = RED
 
             elif signup_email.value == "":
                 signup_message.value = "メールアドレスを入力してください！"
-                signup_message.color = ft.Colors.RED
+                signup_message.color = RED
 
             elif signup_password.value == "":
                 signup_message.value = "パスワードを入力してください！"
-                signup_message.color = ft.Colors.RED
+                signup_message.color = RED
 
             elif signup_password_confirm.value == "":
                 signup_message.value = (
                     "パスワード（確認）を入力してください！"
                 )
-                signup_message.color = ft.Colors.RED
+                signup_message.color = RED
 
             elif signup_password.value != signup_password_confirm.value:
                 signup_message.value = "パスワードが一致しません！"
-                signup_message.color = ft.Colors.RED
+                signup_message.color = RED
 
             else:
 
@@ -856,19 +1263,19 @@ def main(page: ft.Page):
                         "合言葉がまだ設定されていません。"
                         "管理者に連絡してください"
                     )
-                    signup_message.color = ft.Colors.RED
+                    signup_message.color = RED
 
                 elif not is_first_user and entered_passcode != club_passcode:
 
                     signup_message.value = "合言葉が違います！"
-                    signup_message.color = ft.Colors.RED
+                    signup_message.color = RED
 
                 elif already:
 
                     signup_message.value = (
                         "このメールアドレスは既に登録されています！"
                     )
-                    signup_message.color = ft.Colors.RED
+                    signup_message.color = RED
 
                 else:
 
@@ -895,11 +1302,11 @@ def main(page: ft.Page):
                     else:
                         signup_message.value = "アカウントを作成しました！"
 
-                    signup_message.color = ft.Colors.GREEN
+                    signup_message.color = TEXT_OK
 
             page.update()
 
-        create_button = ft.ElevatedButton(
+        create_button = ft.FilledButton(
             "アカウント作成",
             width=350,
             height=50,
@@ -948,11 +1355,12 @@ def main(page: ft.Page):
             show_home()
             return
 
+        set_nav(4)
         page.clean()
         page.vertical_alignment = ft.MainAxisAlignment.START
 
         admin_title = ft.Text(
-            "🎺 BandMatch",
+            "BandMatch",
             size=32,
             weight=ft.FontWeight.BOLD,
         )
@@ -973,6 +1381,8 @@ def main(page: ft.Page):
             ]
 
         year_dd = ft.Dropdown(
+            filled=True,
+            fill_color=ft.Colors.WHITE,
             label="年",
             width=110,
             value=str(today.year),
@@ -980,6 +1390,8 @@ def main(page: ft.Page):
         )
 
         month_dd = ft.Dropdown(
+            filled=True,
+            fill_color=ft.Colors.WHITE,
             label="月",
             width=105,
             value=str(today.month),
@@ -987,12 +1399,14 @@ def main(page: ft.Page):
         )
 
         day_dd = ft.Dropdown(
+            filled=True,
+            fill_color=ft.Colors.WHITE,
             label="日",
             width=105,
             value=str(today.day),
         )
 
-        weekday_text = ft.Text("", size=14, color=ft.Colors.GREY_800)
+        weekday_text = ft.Text("", size=14, color=TEXT_SUB)
 
         def refresh_days(e=None):
             # 月によって日数が変わる（2月は28/29日まで など）
@@ -1017,6 +1431,8 @@ def main(page: ft.Page):
         ]
 
         start_dd = ft.Dropdown(
+            filled=True,
+            fill_color=ft.Colors.WHITE,
             label="開始時間",
             width=170,
             value="18:00",
@@ -1024,6 +1440,8 @@ def main(page: ft.Page):
         )
 
         end_dd = ft.Dropdown(
+            filled=True,
+            fill_color=ft.Colors.WHITE,
             label="終了時間",
             width=170,
             value="21:00",
@@ -1031,7 +1449,12 @@ def main(page: ft.Page):
         )
 
         # 場所：登録済みの場所から選ぶ ＋ 新しく追加できる
-        location_dd = ft.Dropdown(label="場所", width=350)
+        location_dd = ft.Dropdown(
+            label="場所",
+            width=350,
+            filled=True,
+            fill_color=ft.Colors.WHITE,
+        )
 
         def refresh_locations(selected=None):
             locations = get_practice_locations()
@@ -1045,6 +1468,8 @@ def main(page: ft.Page):
         refresh_locations()
 
         new_location_field = ft.TextField(
+            filled=True,
+            fill_color=ft.Colors.WHITE,
             label="新しい場所",
             hint_text="例：900番講堂",
             width=240,
@@ -1054,7 +1479,7 @@ def main(page: ft.Page):
             name = (new_location_field.value or "").strip()
             if name == "":
                 message.value = "追加する場所の名前を入力してください！"
-                message.color = ft.Colors.RED
+                message.color = RED
             else:
                 locations = get_practice_locations()
                 if name not in locations:
@@ -1065,7 +1490,7 @@ def main(page: ft.Page):
                 refresh_locations(name)
                 new_location_field.value = ""
                 message.value = f"「{name}」を場所に追加しました！"
-                message.color = ft.Colors.GREEN
+                message.color = TEXT_OK
             page.update()
 
         add_location_row = ft.Row(
@@ -1078,6 +1503,8 @@ def main(page: ft.Page):
         )
 
         content_field = ft.TextField(
+            filled=True,
+            fill_color=ft.Colors.WHITE,
             label="練習内容",
             hint_text="コンクール曲の合奏",
             width=350,
@@ -1100,11 +1527,11 @@ def main(page: ft.Page):
 
             if end_dd.value <= start_dd.value:
                 message.value = "終了時間は開始時間より後にしてください！"
-                message.color = ft.Colors.RED
+                message.color = RED
 
             elif location_dd.value is None:
                 message.value = "場所を選んでください！"
-                message.color = ft.Colors.RED
+                message.color = RED
 
             else:
 
@@ -1120,13 +1547,13 @@ def main(page: ft.Page):
 
                 message.value = (
                     f"{date_value} {start_dd.value}〜{end_dd.value}"
-                    f"（{location_dd.value}）を登録しました！🎺"
+                    f"（{location_dd.value}）を登録しました！"
                 )
-                message.color = ft.Colors.GREEN
+                message.color = TEXT_OK
 
             page.update()
 
-        register_button = ft.ElevatedButton(
+        register_button = ft.FilledButton(
             "練習日を登録",
             width=350,
             height=50,
@@ -1134,10 +1561,10 @@ def main(page: ft.Page):
         )
 
         back_button = ft.OutlinedButton(
-            "ホームに戻る",
+            "メニューに戻る",
             width=350,
             height=50,
-            on_click=lambda e: show_home(),
+            on_click=lambda e: show_menu(),
         )
 
         page.add(
@@ -1145,20 +1572,20 @@ def main(page: ft.Page):
                 controls=[
                     admin_title,
                     admin_text,
-                    ft.Text("📅 練習日", size=16, weight=ft.FontWeight.BOLD),
+                    ft.Text("練習日", size=16, weight=ft.FontWeight.BOLD),
                     ft.Row(
                         [year_dd, month_dd, day_dd],
                         spacing=10,
                         alignment=ft.MainAxisAlignment.CENTER,
                     ),
                     weekday_text,
-                    ft.Text("⏰ 時間", size=16, weight=ft.FontWeight.BOLD),
+                    ft.Text("時間", size=16, weight=ft.FontWeight.BOLD),
                     ft.Row(
                         [start_dd, end_dd],
                         spacing=10,
                         alignment=ft.MainAxisAlignment.CENTER,
                     ),
-                    ft.Text("📍 場所", size=16, weight=ft.FontWeight.BOLD),
+                    ft.Text("場所", size=16, weight=ft.FontWeight.BOLD),
                     location_dd,
                     add_location_row,
                     content_field,
@@ -1181,94 +1608,202 @@ def main(page: ft.Page):
 
     def show_camp_survey():
 
+        set_nav(3)
         page.clean()
 
         controls = [
             ft.Text(
-                "🏕 合宿の出欠設定",
+                "合宿の出欠設定",
                 size=22,
                 weight=ft.FontWeight.BOLD,
             ),
             ft.Text(
-                "※来られる合宿はONにしてください。"
-                "自動パート決めの際に考慮されます",
+                "※合宿ごとに「保存する」を押すと登録されます。\n"
+                "　自動パート決めの際に考慮されます",
                 size=12,
-                color=ft.Colors.GREY,
+                bgcolor=ft.Colors.WHITE,
+                color=TEXT_SUB,
             ),
         ]
 
-        switches = {}
+        def camp_card(camp_type):
 
-        for camp_type in ["spring", "summer"]:
+            ref = db.collection("camp_attendance").document(
+                f"{camp_type}_{current_user_id}"
+            )
+            doc = ref.get()
+            saved = doc.to_dict() if doc.exists else None
+
+            start, days = get_camp_schedule(camp_type)
+
+            state_text = ft.Text("", size=14, weight=ft.FontWeight.BOLD)
+
+            def show_saved_state(data):
+                if data is None:
+                    state_text.value = "⚠ まだ回答していません"
+                    state_text.color = TEXT_WARN
+                    return
+                if data.get("attending"):
+                    period = camp_period_text(data, start)
+                    label = f"参加（{period}）" if period else "参加（全日）"
+                else:
+                    label = "不参加"
+                state_text.value = f"✅ 登録済み：{label}"
+                state_text.color = TEXT_OK
+
+            show_saved_state(saved)
+
+            data = saved or {}
 
             sw = ft.Switch(
-                label=f"{CAMP_LABELS[camp_type]}　（来るならON）",
-                value=get_camp_attendance(camp_type, current_user_id),
+                label="参加する（来るならON）",
+                value=bool(data.get("attending")),
             )
 
-            switches[camp_type] = sw
-            controls.append(sw)
+            # ★途中参加・途中帰りの日にち
+            arrive_dd = ft.Dropdown(
+                filled=True,
+                fill_color=ft.Colors.WHITE,
+                label="いつから",
+                width=310,
+                value=str(min(data.get("arrive_day") or 1, days)),
+                options=[
+                    ft.dropdown.Option(
+                        key=str(d),
+                        text=(
+                            "最初から"
+                            if d == 1
+                            else f"{camp_day_label(start, d)}から途中参加"
+                        ),
+                    )
+                    for d in range(1, days + 1)
+                ],
+            )
 
-        message = ft.Text("", size=14)
+            saved_leave = data.get("leave_day")
 
-        def save(e):
+            leave_dd = ft.Dropdown(
+                filled=True,
+                fill_color=ft.Colors.WHITE,
+                label="いつまで",
+                width=310,
+                value=(
+                    str(saved_leave)
+                    if saved_leave and saved_leave < days
+                    else "end"
+                ),
+                options=[
+                    *[
+                        ft.dropdown.Option(
+                            key=str(d),
+                            text=f"{camp_day_label(start, d)}で帰る",
+                        )
+                        for d in range(1, days)
+                    ],
+                    ft.dropdown.Option(key="end", text="最後まで"),
+                ],
+            )
 
-            for camp_type, sw in switches.items():
+            period_column = ft.Column(
+                [arrive_dd, leave_dd],
+                spacing=10,
+                visible=bool(sw.value),
+            )
 
-                db.collection("camp_attendance").document(
-                    f"{camp_type}_{current_user_id}"
-                ).set(
-                    {
-                        "camp_type": camp_type,
-                        "user_id": current_user_id,
-                        "attending": bool(sw.value),
-                    }
-                )
+            def changed(e):
+                period_column.visible = bool(sw.value)
+                state_text.value = "⚠ 変更はまだ保存されていません"
+                state_text.color = TEXT_WARN
+                page.update()
 
-            message.value = "保存しました！"
-            message.color = ft.Colors.GREEN
-            page.update()
+            sw.on_change = changed
+            arrive_dd.on_select = changed
+            leave_dd.on_select = changed
 
-        controls.append(
-            ft.ElevatedButton(
-                "保存する",
+            def save(e):
+
+                attending = bool(sw.value)
+                arrive = int(arrive_dd.value)
+                leave = None if leave_dd.value == "end" else int(leave_dd.value)
+
+                if attending and leave and leave < arrive:
+                    state_text.value = "⚠ 帰る日が参加する日より前になっています！"
+                    state_text.color = RED
+                    page.update()
+                    return
+
+                new_data = {
+                    "camp_type": camp_type,
+                    "user_id": current_user_id,
+                    "attending": attending,
+                    "arrive_day": arrive if attending else None,
+                    "leave_day": leave if attending else None,
+                }
+
+                ref.set(new_data)
+                show_saved_state(new_data)
+                page.update()
+
+            return ft.Container(
+                content=ft.Column(
+                    [
+                        ft.Text(
+                            CAMP_LABELS[camp_type],
+                            size=18,
+                            weight=ft.FontWeight.BOLD,
+                        ),
+                        ft.Text(
+                            camp_schedule_text(camp_type),
+                            size=13,
+                            color=TEXT_SUB,
+                        ),
+                        state_text,
+                        sw,
+                        period_column,
+                        ft.FilledButton(
+                            f"{CAMP_LABELS[camp_type]}の出欠を保存する",
+                            width=310,
+                            height=46,
+                            on_click=save,
+                        ),
+                    ],
+                    spacing=10,
+                ),
                 width=350,
-                height=50,
-                on_click=save,
+                padding=16,
+                bgcolor=ft.Colors.WHITE,
+                border_radius=14,
+                border=ft.Border.all(1, LINE),
             )
-        )
 
-        controls.append(message)
-
-        controls.append(
+        controls += [
             ft.OutlinedButton(
-                "ホームに戻る",
+                "みんなの参加予定を見る",
                 width=350,
-                height=50,
-                on_click=lambda e: show_home(),
-            )
-        )
+                height=46,
+                on_click=lambda e: show_camp_members(),
+            ),
+            camp_card("spring"),
+            camp_card("summer"),
+        ]
 
         page.add(
             ft.Column(
                 controls=controls,
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                spacing=10,
+                spacing=12,
                 scroll=ft.ScrollMode.AUTO,
                 expand=True,
             )
         )
 
     # ==========================================
-    # 合宿に誰が来るか一覧（管理者・閲覧のみ）
+    # 合宿に誰が来るか一覧（★部員も見られる。日程の設定は管理者のみ）
     # ==========================================
 
-    def show_camp_admin_view():
+    def show_camp_members():
 
-        if not is_admin:
-            show_home()
-            return
-
+        set_nav(3)
         page.clean()
 
         users = get_all_users()
@@ -1277,11 +1812,11 @@ def main(page: ft.Page):
 
         for doc in db.collection("camp_attendance").get():
             c = doc.to_dict()
-            existing_map[(c["camp_type"], c["user_id"])] = c["attending"]
+            existing_map[(c["camp_type"], c["user_id"])] = c
 
         controls = [
             ft.Text(
-                "🏕 合宿に誰が来るか（管理者）",
+                "合宿に来る人",
                 size=22,
                 weight=ft.FontWeight.BOLD,
             ),
@@ -1302,49 +1837,77 @@ def main(page: ft.Page):
                     ft.Text("部員が登録されていません", size=13)
                 )
 
+            controls.append(ft.Text(camp_schedule_text(camp_type), size=14))
+
+            if is_admin:
+                controls.append(
+                    ft.OutlinedButton(
+                        "日程を設定（管理者）",
+                        on_click=(
+                            lambda e, t=camp_type: show_camp_date_dialog(t)
+                        ),
+                    )
+                )
+
+            start, _ = get_camp_schedule(camp_type)
+
             attending_names = []
-            not_attending_names = []
+            partial_lines = []
+            absent_names = []
+            unanswered_names = []
 
             for user_id, user in users:
 
                 name = display_name(user)
+                answer = existing_map.get((camp_type, user_id))
 
-                if existing_map.get((camp_type, user_id), False):
-                    attending_names.append(name)
+                if answer is None:
+                    unanswered_names.append(name)
+                elif not answer.get("attending"):
+                    absent_names.append(name)
                 else:
-                    not_attending_names.append(name)
+                    period = camp_period_text(answer, start)
+                    if period:
+                        partial_lines.append(f"・{name}：{period}")
+                    else:
+                        attending_names.append(name)
 
-            controls.append(
-                ft.Text(
-                    "来る："
-                    + (
-                        "、".join(attending_names)
-                        if attending_names
-                        else "（まだいません）"
-                    ),
-                    size=14,
+            for label, names in [
+                ("全日参加", attending_names),
+                ("途中参加・途中で帰る", partial_lines),
+                ("不参加", absent_names),
+                ("未回答", unanswered_names),
+            ]:
+                separator = "\n" if names is partial_lines else "、"
+                controls.append(
+                    ft.Container(
+                        content=ft.Column(
+                            [
+                                ft.Text(
+                                    f"{label}（{len(names)}人）",
+                                    size=14,
+                                    weight=ft.FontWeight.BOLD,
+                                ),
+                                ft.Text(
+                                    separator.join(names) if names else "なし",
+                                    size=14,
+                                ),
+                            ],
+                            spacing=2,
+                        ),
+                        width=350,
+                        padding=10,
+                        bgcolor=ft.Colors.WHITE,
+                        border_radius=14,
+                    )
                 )
-            )
-
-            controls.append(
-                ft.Text(
-                    "来ない／未設定："
-                    + (
-                        "、".join(not_attending_names)
-                        if not_attending_names
-                        else "（なし）"
-                    ),
-                    size=14,
-                    color=ft.Colors.GREY,
-                )
-            )
 
         controls.append(
             ft.OutlinedButton(
-                "ホームに戻る",
+                "戻る",
                 width=350,
                 height=50,
-                on_click=lambda e: show_home(),
+                on_click=lambda e: show_camp_survey(),
             )
         )
 
@@ -1353,6 +1916,286 @@ def main(page: ft.Page):
                 controls=controls,
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=10,
+                scroll=ft.ScrollMode.AUTO,
+                expand=True,
+            )
+        )
+
+    # ==========================================
+    # ★合宿の日程を設定するダイアログ（管理者）
+    # ==========================================
+
+    def show_camp_date_dialog(camp_type):
+
+        if not is_admin:
+            return
+
+        start, days = get_camp_schedule(camp_type)
+        today = datetime.date.today()
+        base = start or today
+
+        def dropdown(label, value, values, suffix=""):
+            return ft.Dropdown(
+                filled=True,
+                fill_color=ft.Colors.WHITE,
+                label=label,
+                width=110,
+                value=str(value),
+                options=[
+                    ft.dropdown.Option(key=str(v), text=f"{v}{suffix}")
+                    for v in values
+                ],
+            )
+
+        first_year = min(base.year, today.year)
+        year_dd = dropdown(
+            "年", base.year, range(first_year, today.year + 2)
+        )
+        month_dd = dropdown("月", base.month, range(1, 13), "月")
+        day_dd = dropdown("初日", base.day, range(1, 32), "日")
+        days_dd = dropdown(
+            "日数", days if start else 4, range(2, 11), "日間"
+        )
+
+        message = ft.Text("", size=13, color=RED)
+
+        def save(e):
+            try:
+                new_start = datetime.date(
+                    int(year_dd.value), int(month_dd.value), int(day_dd.value)
+                )
+            except ValueError:
+                message.value = "存在しない日付です！"
+                page.update()
+                return
+
+            db.collection("settings").document("camp").set(
+                {
+                    camp_type: {
+                        "start": new_start.strftime("%Y/%m/%d"),
+                        "days": int(days_dd.value),
+                    }
+                },
+                merge=True,
+            )
+            dialog.open = False
+            page.update()
+            show_camp_members()
+
+        def cancel(e):
+            dialog.open = False
+            page.update()
+
+        dialog = ft.AlertDialog(
+            title=ft.Text(
+                f"{CAMP_LABELS[camp_type]}の日程",
+                size=20,
+                weight=ft.FontWeight.BOLD,
+            ),
+            content=ft.Column(
+                [
+                    ft.Row([year_dd, month_dd], spacing=10),
+                    ft.Row([day_dd, days_dd], spacing=10),
+                    message,
+                ],
+                tight=True,
+                width=230,
+            ),
+            actions=[
+                ft.TextButton("保存する", on_click=save),
+                ft.TextButton("キャンセル", on_click=cancel),
+            ],
+            actions_alignment=ft.MainAxisAlignment.CENTER,
+        )
+
+        page.show_dialog(dialog)
+
+    # ==========================================
+    # ★みんなの出欠一覧（部員 × 練習日の表）
+    # ==========================================
+
+    def show_attendance_table(year=None, month=None):
+
+        today = datetime.date.today()
+        year = year or today.year
+        month = month or today.month
+
+        set_nav(1)
+        page.clean()
+        page.vertical_alignment = ft.MainAxisAlignment.START
+
+        users = get_all_users()
+
+        month_prefix = f"{year:04d}/{month:02d}/"
+        practices = [
+            (doc.id, doc.to_dict()) for doc in db.collection("practices").get()
+        ]
+        practices = [
+            p for p in practices if p[1].get("date", "").startswith(month_prefix)
+        ]
+        practices.sort(key=lambda p: (p[1]["date"], p[1].get("start_time", "")))
+
+        def move(diff):
+            index = year * 12 + (month - 1) + diff
+            show_attendance_table(index // 12, index % 12 + 1)
+
+        HEAD_H, ROW_H, NAME_W, CELL_W = 48, 42, 92, 54
+
+        def cell(content, width, height, bg=None):
+            return ft.Container(
+                content=content,
+                width=width,
+                height=height,
+                bgcolor=bg,
+                alignment=ft.Alignment(0, 0),
+                border=ft.Border.all(0.5, LINE),
+            )
+
+        def two_lines(top, bottom, color=TEXT_MAIN):
+            lines = [
+                ft.Text(top, size=14, weight=ft.FontWeight.BOLD, color=color)
+            ]
+            if bottom:
+                lines.append(ft.Text(bottom, size=11, color=color))
+            return ft.Column(
+                lines,
+                spacing=0,
+                alignment=ft.MainAxisAlignment.CENTER,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+
+        # 名前の列は固定し、日付の列だけ横にスクロールできるようにする
+        name_cells = [
+            cell(ft.Text("名前", size=13), NAME_W, HEAD_H, PALE),
+            cell(ft.Text("来る人数", size=13), NAME_W, ROW_H, PALE),
+        ]
+
+        for user_id, user in users:
+            name_cells.append(
+                cell(
+                    ft.Text(
+                        display_name(user),
+                        size=13,
+                        max_lines=2,
+                        text_align=ft.TextAlign.CENTER,
+                        weight=(
+                            ft.FontWeight.BOLD
+                            if user_id == current_user_id
+                            else ft.FontWeight.NORMAL
+                        ),
+                    ),
+                    NAME_W,
+                    ROW_H,
+                    "#E3EFF7" if user_id == current_user_id else None,
+                )
+            )
+
+        day_columns = []
+
+        for practice_id, practice in practices:
+
+            answers = {
+                d.to_dict()["user_id"]: d.to_dict()
+                for d in find("attendance", "practice_id", practice_id)
+            }
+            coming = sum(
+                1
+                for user_id, _ in users
+                if answers.get(user_id, {}).get("status")
+                in ("出席", "遅刻", "早退")
+            )
+
+            date = datetime.datetime.strptime(practice["date"], "%Y/%m/%d")
+
+            column = [
+                cell(
+                    two_lines(
+                        f"{date.month}/{date.day}", WEEKDAYS[date.weekday()]
+                    ),
+                    CELL_W,
+                    HEAD_H,
+                    PALE,
+                ),
+                cell(ft.Text(f"{coming}人", size=13), CELL_W, ROW_H, PALE),
+            ]
+
+            for user_id, _ in users:
+                answer = answers.get(user_id)
+                if answer is None:
+                    column.append(cell(ft.Text("−", size=14), CELL_W, ROW_H))
+                    continue
+                status = answer.get("status")
+                column.append(
+                    cell(
+                        two_lines(
+                            STATUS_MARKS.get(status, ""),
+                            answer.get("time"),
+                            STATUS_TEXT_COLORS.get(status, TEXT_MAIN),
+                        ),
+                        CELL_W,
+                        ROW_H,
+                        STATUS_COLORS.get(status),
+                    )
+                )
+
+            day_columns.append(ft.Column(column, spacing=0))
+
+        if practices:
+            table = ft.Row(
+                [
+                    ft.Column(name_cells, spacing=0),
+                    ft.Row(
+                        day_columns,
+                        spacing=0,
+                        scroll=ft.ScrollMode.AUTO,
+                        expand=True,
+                    ),
+                ],
+                spacing=0,
+                width=CONTENT_WIDTH,
+                vertical_alignment=ft.CrossAxisAlignment.START,
+            )
+        else:
+            table = ft.Text("この月の練習はまだ登録されていません", size=14)
+
+        page.add(
+            ft.Column(
+                controls=[
+                    ft.Text(
+                        "みんなの出欠",
+                        size=22,
+                        weight=ft.FontWeight.BOLD,
+                    ),
+                    ft.Row(
+                        [
+                            ft.IconButton(
+                                icon=ft.Icons.CHEVRON_LEFT,
+                                on_click=lambda e: move(-1),
+                            ),
+                            ft.Text(
+                                f"{year}年{month}月",
+                                size=18,
+                                weight=ft.FontWeight.BOLD,
+                            ),
+                            ft.IconButton(
+                                icon=ft.Icons.CHEVRON_RIGHT,
+                                on_click=lambda e: move(1),
+                            ),
+                        ],
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        width=CONTENT_WIDTH,
+                    ),
+                    ft.Text(
+                        "出=出席　遅=遅刻（到着時間）　早=早退（帰る時間）\n"
+                        "欠=欠席　−=未回答　／　表は横にスクロールできます",
+                        size=12,
+                        bgcolor=ft.Colors.WHITE,
+                        color=TEXT_SUB,
+                    ),
+                    ft.Container(content=table, bgcolor=ft.Colors.WHITE),
+                ],
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=12,
                 scroll=ft.ScrollMode.AUTO,
                 expand=True,
             )
@@ -1369,20 +2212,22 @@ def main(page: ft.Page):
             show_home()
             return
 
+        set_nav(4)
         page.clean()
 
         users = get_all_users()
 
         controls = [
             ft.Text(
-                "⚙ 管理者管理",
+                "管理者管理",
                 size=22,
                 weight=ft.FontWeight.BOLD,
             ),
             ft.Text(
                 "※代替わりの際は、新しい執行代をONにしてください",
                 size=12,
-                color=ft.Colors.GREY,
+                bgcolor=ft.Colors.WHITE,
+                color=TEXT_SUB,
             ),
         ]
 
@@ -1414,7 +2259,7 @@ def main(page: ft.Page):
             # ★追加：管理者が0人になるのを防ぐ
             if not any(sw.value for sw in switches.values()):
                 message.value = "管理者を最低1人は残してください！"
-                message.color = ft.Colors.RED
+                message.color = RED
                 page.update()
                 return
 
@@ -1433,11 +2278,11 @@ def main(page: ft.Page):
                 is_admin = bool(switches[current_user_id].value)
 
             message.value = "保存しました！"
-            message.color = ft.Colors.GREEN
+            message.color = TEXT_OK
             page.update()
 
         controls.append(
-            ft.ElevatedButton(
+            ft.FilledButton(
                 "保存する",
                 width=350,
                 height=50,
@@ -1449,10 +2294,10 @@ def main(page: ft.Page):
 
         controls.append(
             ft.OutlinedButton(
-                "ホームに戻る",
+                "メニューに戻る",
                 width=350,
                 height=50,
-                on_click=lambda e: show_home(),
+                on_click=lambda e: show_menu(),
             )
         )
 
@@ -1476,6 +2321,7 @@ def main(page: ft.Page):
             show_home()
             return
 
+        set_nav(4)
         page.clean()
 
         current = get_club_passcode()
@@ -1486,6 +2332,8 @@ def main(page: ft.Page):
         )
 
         new_field = ft.TextField(
+            filled=True,
+            fill_color=ft.Colors.WHITE,
             label="新しい合言葉",
             hint_text="4文字以上",
             width=350,
@@ -1499,7 +2347,7 @@ def main(page: ft.Page):
 
             if len(value) < 4:
                 message.value = "合言葉は4文字以上にしてください！"
-                message.color = ft.Colors.RED
+                message.color = RED
 
             else:
                 db.collection("settings").document("club").set(
@@ -1510,7 +2358,7 @@ def main(page: ft.Page):
                 new_field.value = ""
 
                 message.value = "合言葉を保存しました！"
-                message.color = ft.Colors.GREEN
+                message.color = TEXT_OK
 
             page.update()
 
@@ -1518,7 +2366,7 @@ def main(page: ft.Page):
             ft.Column(
                 controls=[
                     ft.Text(
-                        "🔑 合言葉の設定",
+                        "合言葉の設定",
                         size=22,
                         weight=ft.FontWeight.BOLD,
                     ),
@@ -1526,11 +2374,12 @@ def main(page: ft.Page):
                         "※新規登録のときに必要になります。部員にだけ伝えてください。\n"
                         "※変更しても、登録済みの部員はそのままログインできます",
                         size=12,
-                        color=ft.Colors.GREY,
+                        bgcolor=ft.Colors.WHITE,
+                        color=TEXT_SUB,
                     ),
                     current_text,
                     new_field,
-                    ft.ElevatedButton(
+                    ft.FilledButton(
                         "保存する",
                         width=350,
                         height=50,
@@ -1538,10 +2387,10 @@ def main(page: ft.Page):
                     ),
                     message,
                     ft.OutlinedButton(
-                        "ホームに戻る",
+                        "メニューに戻る",
                         width=350,
                         height=50,
-                        on_click=lambda e: show_home(),
+                        on_click=lambda e: show_menu(),
                     ),
                 ],
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
@@ -1557,10 +2406,11 @@ def main(page: ft.Page):
 
     def show_events():
 
+        set_nav(2)
         page.clean()
 
         title = ft.Text(
-            "🎪 イベント",
+            "イベント",
             size=32,
             weight=ft.FontWeight.BOLD,
         )
@@ -1570,24 +2420,17 @@ def main(page: ft.Page):
         for ev_type, ev_name in EVENT_TYPE_LABELS.items():
 
             buttons.append(
-                ft.ElevatedButton(
-                    f"🎪 {ev_name} ▶",
+                ft.FilledButton(
+                    f"{ev_name} ▶",
                     width=350,
                     height=50,
                     on_click=(lambda e, t=ev_type: show_event_detail(t)),
                 )
             )
 
-        back_button = ft.OutlinedButton(
-            "ホームに戻る",
-            width=350,
-            height=50,
-            on_click=lambda e: show_home(),
-        )
-
         page.add(
             ft.Column(
-                controls=[title, *buttons, back_button],
+                controls=[title, *buttons],
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=20,
                 scroll=ft.ScrollMode.AUTO,
@@ -1642,7 +2485,7 @@ def main(page: ft.Page):
                     ft.Text(
                         "　（曲がまだ登録されていません）",
                         size=13,
-                        color=ft.Colors.GREY,
+                        color=TEXT_SUB,
                     )
                 )
 
@@ -1678,7 +2521,7 @@ def main(page: ft.Page):
             section_controls.append(ft.Divider())
 
         title = ft.Text(
-            f"🎪 {event_name}",
+            f"{event_name}",
             size=28,
             weight=ft.FontWeight.BOLD,
         )
@@ -1692,7 +2535,22 @@ def main(page: ft.Page):
 
         page.add(
             ft.Column(
-                controls=[title, *section_controls, back_button],
+                controls=[
+                    title,
+                    ft.Container(
+                        content=ft.Column(
+                            section_controls,
+                            spacing=10,
+                            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                        width=350,
+                        padding=14,
+                        bgcolor=ft.Colors.WHITE,
+                        border_radius=14,
+                        border=ft.Border.all(1, LINE),
+                    ),
+                    back_button,
+                ],
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=10,
                 scroll=ft.ScrollMode.AUTO,
@@ -1713,6 +2571,8 @@ def main(page: ft.Page):
             return
 
         title_field = ft.TextField(
+            filled=True,
+            fill_color=ft.Colors.WHITE,
             label="曲名",
             width=350,
         )
@@ -1729,12 +2589,16 @@ def main(page: ft.Page):
         def add_instrument_row(e=None):
 
             name_field = ft.TextField(
+                filled=True,
+                fill_color=ft.Colors.WHITE,
                 label="楽器名",
                 hint_text="Flute",
                 width=160,
             )
 
             divisions_field = ft.TextField(
+                filled=True,
+                fill_color=ft.Colors.WHITE,
                 label="分割:定員",
                 hint_text="1st:3,2nd:3,Picc:1",
                 width=220,
@@ -1757,7 +2621,7 @@ def main(page: ft.Page):
 
             if title_field.value == "":
                 message.value = "曲名を入力してください！"
-                message.color = ft.Colors.RED
+                message.color = RED
                 page.update()
                 return
 
@@ -1782,7 +2646,7 @@ def main(page: ft.Page):
                         "正しくありません"
                         "（例: 1st:3,2nd:3,Picc:1）"
                     )
-                    message.color = ft.Colors.RED
+                    message.color = RED
                     page.update()
                     return
 
@@ -1796,7 +2660,7 @@ def main(page: ft.Page):
 
             if not instruments_data:
                 message.value = "楽器を1つ以上入力してください！"
-                message.color = ft.Colors.RED
+                message.color = RED
                 page.update()
                 return
 
@@ -1829,7 +2693,7 @@ def main(page: ft.Page):
 
         add_song_dialog = ft.AlertDialog(
             title=ft.Text(
-                "🎵 曲を追加",
+                "曲を追加",
                 size=20,
                 weight=ft.FontWeight.BOLD,
             ),
@@ -1877,7 +2741,7 @@ def main(page: ft.Page):
         song = db.collection("songs").document(song_id).get().to_dict() or {}
 
         title = ft.Text(
-            f"🎵 {song.get('title', '')}",
+            f"{song.get('title', '')}",
             size=26,
             weight=ft.FontWeight.BOLD,
         )
@@ -1890,7 +2754,7 @@ def main(page: ft.Page):
                 f"{song.get('piccolo_difficulty', DEFAULT_DIFFICULTY)}"
                 "（5段階）",
                 size=15,
-                color=ft.Colors.GREY_800,
+                color=TEXT_SUB,
             ),
             ft.Text("パート編成", size=18, weight=ft.FontWeight.BOLD),
         ]
@@ -1907,7 +2771,7 @@ def main(page: ft.Page):
             )
 
         result_button = ft.OutlinedButton(
-            "📊 決定結果を見る",
+            "決定結果を見る",
             width=350,
             height=50,
             on_click=(lambda e: show_part_results(song_id, event_type)),
@@ -1925,8 +2789,8 @@ def main(page: ft.Page):
         if is_admin:
 
             action_buttons.append(
-                ft.ElevatedButton(
-                    "⚙ パート決め（管理者）",
+                ft.FilledButton(
+                    "パート決め（管理者）",
                     width=350,
                     height=50,
                     on_click=(lambda e: show_part_admin(song_id, event_type)),
@@ -1936,8 +2800,8 @@ def main(page: ft.Page):
         else:
 
             action_buttons.append(
-                ft.ElevatedButton(
-                    "🗳 パート希望を出す",
+                ft.FilledButton(
+                    "パート希望を出す",
                     width=350,
                     height=50,
                     on_click=(lambda e: show_part_survey(song_id, event_type)),
@@ -1948,8 +2812,18 @@ def main(page: ft.Page):
             ft.Column(
                 controls=[
                     title,
-                    *part_controls,
-                    ft.Divider(),
+                    ft.Container(
+                        content=ft.Column(
+                            part_controls,
+                            spacing=10,
+                            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                        width=350,
+                        padding=14,
+                        bgcolor=ft.Colors.WHITE,
+                        border_radius=14,
+                        border=ft.Border.all(1, LINE),
+                    ),
                     *action_buttons,
                     result_button,
                     back_button,
@@ -1963,7 +2837,7 @@ def main(page: ft.Page):
 
     # ==========================================
     # パート希望調査（ユーザー）
-    # 第1〜第4希望を choices（リスト）としてまとめて保存
+    # 第1〜第4希望（選択肢が少ない曲はその数まで）を choices（リスト）としてまとめて保存
     # ドキュメントIDは「曲ID_ユーザーID」
     # ==========================================
 
@@ -2002,9 +2876,15 @@ def main(page: ft.Page):
 
         dropdowns = []
 
-        for rank in range(1, 5):
+        # ★選択肢が4つより少ない曲では、希望の枠もその数に合わせる
+        # （枠が4つのままだと、全部は埋められず保存できなくなる）
+        rank_count = min(4, len(options))
+
+        for rank in range(1, rank_count + 1):
 
             dd = ft.Dropdown(
+                filled=True,
+                fill_color=ft.Colors.WHITE,
                 label=f"第{rank}希望",
                 width=350,
                 options=options,
@@ -2021,13 +2901,13 @@ def main(page: ft.Page):
 
             if any(v is None for v in values):
                 message.value = "すべての希望を選択してください！"
-                message.color = ft.Colors.RED
+                message.color = RED
                 page.update()
                 return
 
             if len(set(values)) != len(values):
                 message.value = "同じ組み合わせを複数選ぶことはできません！"
-                message.color = ft.Colors.RED
+                message.color = RED
                 page.update()
                 return
 
@@ -2051,8 +2931,8 @@ def main(page: ft.Page):
                 }
             )
 
-            message.value = "希望を保存しました！🎺"
-            message.color = ft.Colors.GREEN
+            message.value = "希望を保存しました！"
+            message.color = TEXT_OK
             page.update()
 
         back_button = ft.OutlinedButton(
@@ -2066,13 +2946,19 @@ def main(page: ft.Page):
             ft.Column(
                 controls=[
                     ft.Text(
-                        f"🗳 {song.get('title', '')} のパート希望",
+                        f"{song.get('title', '')} のパート希望",
                         size=24,
                         weight=ft.FontWeight.BOLD,
                     ),
+                    ft.Text(
+                        "※「降り」より下に選んだパートには割り振られません",
+                        size=13,
+                        bgcolor=ft.Colors.WHITE,
+                        color=TEXT_SUB,
+                    ),
                     *dropdowns,
                     message,
-                    ft.ElevatedButton(
+                    ft.FilledButton(
                         "保存する",
                         width=350,
                         height=50,
@@ -2085,6 +2971,44 @@ def main(page: ft.Page):
                 scroll=ft.ScrollMode.AUTO,
                 expand=True,
             )
+        )
+
+    # ==========================================
+    # ★名前の横の「理由を見る」で、割り振りの理由を開閉する
+    # ==========================================
+
+    def reason_row(name, reason):
+
+        if not reason:
+            return ft.Text(name, size=15)
+
+        reason_box = ft.Container(
+            content=ft.Text(reason, size=13),
+            width=326,
+            padding=10,
+            bgcolor=PALE,
+            border_radius=14,
+            visible=False,
+        )
+
+        def toggle(e):
+            reason_box.visible = not reason_box.visible
+            button.content = (
+                "理由を閉じる" if reason_box.visible else "理由を見る"
+            )
+            page.update()
+
+        button = ft.TextButton("理由を見る", on_click=toggle)
+
+        return ft.Column(
+            [
+                ft.Row(
+                    [ft.Text(name, size=15, expand=True), button],
+                    width=326,
+                ),
+                reason_box,
+            ],
+            spacing=2,
         )
 
     # ==========================================
@@ -2103,7 +3027,7 @@ def main(page: ft.Page):
         song = db.collection("songs").document(song_id).get().to_dict() or {}
 
         pref_controls = [
-            ft.Text("📋 希望確認", size=18, weight=ft.FontWeight.BOLD)
+            ft.Text("希望確認", size=18, weight=ft.FontWeight.BOLD)
         ]
 
         prefs = [d.to_dict() for d in find("part_preferences", "song_id", song_id)]
@@ -2147,7 +3071,7 @@ def main(page: ft.Page):
             computed_assignment["data"] = None
             preview_column.controls.clear()
             message.value = "難易度を保存しました。自動決定をやり直してください"
-            message.color = ft.Colors.BLUE
+            message.color = NAVY
             page.update()
 
         flute_diff_dd.on_select = on_difficulty_change
@@ -2156,22 +3080,23 @@ def main(page: ft.Page):
         preview_column = ft.Column(spacing=5)
         message = ft.Text("", size=14)
 
-        computed_assignment = {"data": None}
+        computed_assignment = {"data": None, "reasons": {}}
 
         def run_auto_assign(e):
 
             message.value = "計算中です…"
-            message.color = ft.Colors.GREY
+            message.color = TEXT_SUB
             page.update()
 
-            assigned, details = auto_assign_song(song_id, event_type)
+            assigned, reasons = auto_assign_song(song_id, event_type)
             computed_assignment["data"] = assigned
+            computed_assignment["reasons"] = reasons
 
             preview_column.controls.clear()
 
             preview_column.controls.append(
                 ft.Text(
-                    "🤖 自動決定（プレビュー・まだ確定していません）",
+                    "自動決定（プレビュー・まだ確定していません）",
                     size=16,
                     weight=ft.FontWeight.BOLD,
                 )
@@ -2190,17 +3115,10 @@ def main(page: ft.Page):
                     "降り" if division == "降り" else f"{instrument} {division}"
                 )
 
-                lines = []
-                for uid in uids:
-                    d = details.get(uid)
-                    if d:
-                        lines.append(
-                            f"{get_user_name(uid)}"
-                            f"（第{d['rank']}希望・出席{d['attendance']:.0%}"
-                            f"・経験{d['fit']:.0%}）"
-                        )
-                    else:
-                        lines.append(get_user_name(uid))
+                members = [
+                    reason_row(get_user_name(uid), reasons.get(uid))
+                    for uid in uids
+                ]
 
                 preview_column.controls.append(
                     ft.Container(
@@ -2211,14 +3129,40 @@ def main(page: ft.Page):
                                     size=14,
                                     weight=ft.FontWeight.BOLD,
                                 ),
-                                *[ft.Text(l, size=13) for l in lines],
+                                *members,
                             ],
                             spacing=2,
                         ),
-                        padding=8,
-                        border_radius=8,
+                        padding=12,
+                        border_radius=14,
+                        border=ft.Border.all(1, LINE),
                         bgcolor=ft.Colors.WHITE,
                         width=350,
+                    )
+                )
+
+            # ★定員に足りないパートを知らせる
+            # （降りの希望を優先するので、空きが出ることがある）
+            vacancies = []
+            for inst in song.get("instruments", []):
+                for d, c in zip(inst["divisions"], inst["capacities"]):
+                    lack = int(c) - len(by_slot.get((inst["name"], d), []))
+                    if lack > 0:
+                        vacancies.append(f"{inst['name']} {d}：あと{lack}人")
+
+            if vacancies:
+                preview_column.controls.append(
+                    ft.Container(
+                        content=ft.Text(
+                            "⚠ 定員に足りないパート\n" + "\n".join(vacancies),
+                            size=14,
+                            weight=ft.FontWeight.BOLD,
+                            color=TEXT_WARN,
+                        ),
+                        width=350,
+                        padding=12,
+                        bgcolor="#FBECEA",
+                        border_radius=14,
                     )
                 )
 
@@ -2226,21 +3170,25 @@ def main(page: ft.Page):
                 "自動決定を計算しました。内容を確認して"
                 "「結果を確定する」を押してください。"
             )
-            message.color = ft.Colors.BLUE
+            message.color = NAVY
             page.update()
 
         def confirm_result(e):
 
             if computed_assignment["data"] is None:
-                message.value = "先に「🤖 自動決定を実行」を押してください！"
-                message.color = ft.Colors.RED
+                message.value = "先に「自動決定を実行」を押してください！"
+                message.color = RED
                 page.update()
                 return
 
-            commit_assignments(song_id, computed_assignment["data"])
+            commit_assignments(
+                song_id,
+                computed_assignment["data"],
+                computed_assignment["reasons"],
+            )
 
-            message.value = "パートを確定しました！🎺"
-            message.color = ft.Colors.GREEN
+            message.value = "パートを確定しました！"
+            message.color = TEXT_OK
             page.update()
 
         back_button = ft.OutlinedButton(
@@ -2254,28 +3202,35 @@ def main(page: ft.Page):
             ft.Column(
                 controls=[
                     ft.Text(
-                        f"⚙ {song.get('title', '')} のパート決め（管理者）",
+                        f"{song.get('title', '')} のパート決め（管理者）",
                         size=22,
                         weight=ft.FontWeight.BOLD,
                     ),
-                    ft.Text("🎚 難易度", size=18, weight=ft.FontWeight.BOLD),
+                    ft.Text("難易度", size=18, weight=ft.FontWeight.BOLD),
                     ft.Row(
                         [flute_diff_dd, piccolo_diff_dd],
                         spacing=10,
                         alignment=ft.MainAxisAlignment.CENTER,
                     ),
                     ft.Divider(),
-                    *pref_controls,
+                    ft.Container(
+                        content=ft.Column(pref_controls, spacing=10),
+                        width=350,
+                        padding=14,
+                        bgcolor=ft.Colors.WHITE,
+                        border_radius=14,
+                        border=ft.Border.all(1, LINE),
+                    ),
                     ft.Divider(),
-                    ft.ElevatedButton(
-                        "🤖 自動決定を実行",
+                    ft.FilledButton(
+                        "自動決定を実行",
                         width=350,
                         height=50,
                         on_click=run_auto_assign,
                     ),
                     preview_column,
-                    ft.ElevatedButton(
-                        "✅ 結果を確定する",
+                    ft.FilledButton(
+                        "結果を確定する",
                         width=350,
                         height=50,
                         on_click=confirm_result,
@@ -2311,25 +3266,54 @@ def main(page: ft.Page):
                 ft.Text(
                     "まだパートが確定していません",
                     size=16,
-                    color=ft.Colors.GREY,
+                    color=TEXT_SUB,
                 )
             )
         else:
 
+            # ★理由は、管理者には全員分、部員には自分の分だけ表示する
+            # （出席率などの個人の情報が含まれるため）
             grouped = {}
 
             for r in results:
-                name = get_user_name(r["user_id"])
-                label = (
-                    "降り"
-                    if r["division"] == "降り"
-                    else f"{r['instrument_name']} {r['division']}"
-                )
-                grouped.setdefault(label, []).append(name)
+                grouped.setdefault(
+                    part_label(r["instrument_name"], r["division"]), []
+                ).append(r)
 
-            for label, names in grouped.items():
+            # 降りは最後に表示
+            for label, rows in sorted(
+                grouped.items(), key=lambda kv: (kv[0] == "降り", kv[0])
+            ):
                 result_controls.append(
-                    ft.Text(f"【{label}】{', '.join(names)}", size=15)
+                    ft.Container(
+                        content=ft.Column(
+                            [
+                                ft.Text(
+                                    label,
+                                    size=16,
+                                    weight=ft.FontWeight.BOLD,
+                                    color=NAVY,
+                                ),
+                                *[
+                                    reason_row(
+                                        get_user_name(r["user_id"]),
+                                        (
+                                            r.get("reason")
+                                            if is_admin
+                                            or r["user_id"] == current_user_id
+                                            else None
+                                        ),
+                                    )
+                                    for r in rows
+                                ],
+                            ],
+                            spacing=6,
+                        ),
+                        width=350,
+                        padding=12,
+                        border_radius=14,
+                        border=ft.Border.all(1, LINE),
+                    )
                 )
 
         back_button = ft.OutlinedButton(
@@ -2343,7 +3327,7 @@ def main(page: ft.Page):
             ft.Column(
                 controls=[
                     ft.Text(
-                        f"📊 {song.get('title', '')} のパート決定結果",
+                        f"{song.get('title', '')} のパート決定結果",
                         size=22,
                         weight=ft.FontWeight.BOLD,
                     ),
@@ -2364,6 +3348,7 @@ def main(page: ft.Page):
 
     def show_instrument_years():
 
+        set_nav(4)
         page.clean()
 
         user = db.collection("users").document(current_user_id).get()
@@ -2382,11 +3367,11 @@ def main(page: ft.Page):
 
             if not flute_field.value or not piccolo_field.value:
                 message.value = "両方選んでください！（未経験なら「未経験」）"
-                message.color = ft.Colors.RED
+                message.color = RED
 
             elif int(piccolo_field.value) > int(flute_field.value):
                 message.value = "ピッコロ歴がフルート歴より長くなっています！"
-                message.color = ft.Colors.RED
+                message.color = RED
 
             else:
                 db.collection("users").document(current_user_id).update(
@@ -2396,7 +3381,7 @@ def main(page: ft.Page):
                     }
                 )
                 message.value = "保存しました！"
-                message.color = ft.Colors.GREEN
+                message.color = TEXT_OK
 
             page.update()
 
@@ -2404,18 +3389,19 @@ def main(page: ft.Page):
             ft.Column(
                 controls=[
                     ft.Text(
-                        "🎶 楽器歴の設定",
+                        "楽器歴の設定",
                         size=22,
                         weight=ft.FontWeight.BOLD,
                     ),
                     ft.Text(
                         "※曲の難易度と合わせて、自動パート決めに使われます",
                         size=12,
-                        color=ft.Colors.GREY,
+                        bgcolor=ft.Colors.WHITE,
+                        color=TEXT_SUB,
                     ),
                     flute_field,
                     piccolo_field,
-                    ft.ElevatedButton(
+                    ft.FilledButton(
                         "保存する",
                         width=350,
                         height=50,
@@ -2423,12 +3409,92 @@ def main(page: ft.Page):
                     ),
                     message,
                     ft.OutlinedButton(
-                        "ホームに戻る",
+                        "メニューに戻る",
                         width=350,
                         height=50,
-                        on_click=lambda e: show_home(),
+                        on_click=lambda e: show_menu(),
                     ),
                 ],
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=12,
+                scroll=ft.ScrollMode.AUTO,
+                expand=True,
+            )
+        )
+
+    # ==========================================
+    # ★メニュー画面（楽器歴・管理者の設定・ログアウト）
+    # ==========================================
+
+    def show_menu():
+
+        set_nav(4)
+        page.clean()
+        page.vertical_alignment = ft.MainAxisAlignment.START
+
+        def item(icon, label, on_click):
+            return ft.Container(
+                content=ft.Row(
+                    [
+                        ft.Icon(icon, color=NAVY, size=24),
+                        ft.Text(
+                            label,
+                            size=16,
+                            weight=ft.FontWeight.BOLD,
+                            expand=True,
+                        ),
+                        ft.Icon(ft.Icons.CHEVRON_RIGHT, color=NAVY),
+                    ],
+                    spacing=14,
+                ),
+                width=CONTENT_WIDTH,
+                padding=16,
+                bgcolor=ft.Colors.WHITE,
+                border_radius=14,
+                border=ft.Border.all(1, LINE),
+                ink=True,
+                on_click=on_click,
+            )
+
+        role_label = "管理者" if is_admin else "部員"
+
+        controls = [
+            ft.Text("メニュー", size=22, weight=ft.FontWeight.BOLD),
+            ft.Text(f"{current_user_name} さん（{role_label}）", size=14),
+            item(
+                ft.Icons.MUSIC_NOTE_OUTLINED,
+                "楽器歴の設定",
+                lambda e: show_instrument_years(),
+            ),
+        ]
+
+        if is_admin:
+            controls += [
+                ft.Text("管理者の設定", size=14, weight=ft.FontWeight.BOLD),
+                item(
+                    ft.Icons.EDIT_CALENDAR_OUTLINED,
+                    "練習日を登録",
+                    lambda e: show_admin(),
+                ),
+                item(
+                    ft.Icons.KEY_OUTLINED,
+                    "合言葉の設定",
+                    lambda e: show_passcode_settings(),
+                ),
+                item(
+                    ft.Icons.SETTINGS_OUTLINED,
+                    "管理者管理",
+                    lambda e: show_admin_management(),
+                ),
+            ]
+
+        controls.append(
+            item(ft.Icons.LOGOUT, "ログアウト", lambda e: show_login())
+        )
+
+        page.add(
+            ft.Column(
+                controls=controls,
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=12,
                 scroll=ft.ScrollMode.AUTO,
@@ -2440,14 +3506,16 @@ def main(page: ft.Page):
     # ホーム画面
     # ==========================================
 
-    def show_home():
+    def show_home(year=None, month=None):
 
+        set_nav(0)
         page.clean()
         page.vertical_alignment = ft.MainAxisAlignment.START
 
         # ★新規：自分の出欠を練習IDごとにまとめて取得（カレンダーの色分け用）
-        my_status = {
-            d.to_dict().get("practice_id"): d.to_dict().get("status")
+        # practice_id → 出欠データ（status と、遅刻・早退なら time）
+        my_attendance = {
+            d.to_dict().get("practice_id"): d.to_dict()
             for d in find("attendance", "user_id", current_user_id)
         }
 
@@ -2507,17 +3575,29 @@ def main(page: ft.Page):
                 f"未回答 {counts['未回答']}人"
             )
 
-        def get_attendance_list(practice_id):
+        def get_attendance_groups(practice_id):
 
-            display_rows = []
+            # ★出欠ごとに名前をまとめる（遅刻・早退は時間つき、未回答の人も出す）
+            answers = {
+                d.to_dict()["user_id"]: d.to_dict()
+                for d in find("attendance", "practice_id", practice_id)
+            }
 
-            for d in find("attendance", "practice_id", practice_id):
-                a = d.to_dict()
-                display_rows.append((get_user_name(a["user_id"]), a["status"]))
+            groups = {
+                "出席": [], "遅刻": [], "早退": [], "欠席": [], "未回答": []
+            }
 
-            display_rows.sort(key=lambda r: r[1])
+            for user_id, user in get_all_users():
+                name = display_name(user)
+                answer = answers.get(user_id)
+                status = answer.get("status") if answer else "未回答"
 
-            return display_rows
+                if status in ("遅刻", "早退"):
+                    name += f"（{answer.get('time') or '時間未入力'}）"
+
+                groups.setdefault(status, []).append(name)
+
+            return groups
 
         def show_practice_detail(practice):
 
@@ -2533,19 +3613,25 @@ def main(page: ft.Page):
                 f"{practice_id}_{current_user_id}"
             )
 
-            attendance = attendance_ref.get()
-
-            if attendance.exists:
-                current_status = (
-                    f"現在の出欠：{attendance.to_dict()['status']}"
-                )
-            else:
-                current_status = "現在の出欠：未回答"
-
-            attendance_message = ft.Text(
-                current_status,
-                size=15,
+            attendance_doc = attendance_ref.get()
+            attendance = (
+                attendance_doc.to_dict() if attendance_doc.exists else None
             )
+
+            # ★登録できているかどうかをはっきり表示する
+            attendance_message = ft.Text(
+                size=15,
+                weight=ft.FontWeight.BOLD,
+            )
+
+            if attendance:
+                attendance_message.value = (
+                    f"✅ 登録済み：{status_with_time(attendance)}"
+                )
+                attendance_message.color = TEXT_OK
+            else:
+                attendance_message.value = "⚠ まだ登録されていません"
+                attendance_message.color = TEXT_WARN
 
             summary_message = ft.Text(
                 build_summary_text(get_attendance_counts(practice_id)),
@@ -2558,26 +3644,19 @@ def main(page: ft.Page):
 
             def show_attendees_list(e):
 
-                attendee_rows = get_attendance_list(practice_id)
+                list_controls = []
 
-                if attendee_rows:
-
-                    list_controls = [
+                for status, names in get_attendance_groups(practice_id).items():
+                    list_controls.append(
                         ft.Text(
-                            f"{status}：{name}",
-                            size=14,
+                            f"{status}（{len(names)}人）",
+                            size=15,
+                            weight=ft.FontWeight.BOLD,
                         )
-                        for name, status in attendee_rows
-                    ]
-
-                else:
-
-                    list_controls = [
-                        ft.Text(
-                            "まだ出欠登録がありません",
-                            size=14,
-                        )
-                    ]
+                    )
+                    list_controls.append(
+                        ft.Text("、".join(names) if names else "なし", size=14)
+                    )
 
                 def close_attendees_dialog(e):
                     attendees_dialog.open = False
@@ -2585,7 +3664,7 @@ def main(page: ft.Page):
 
                 attendees_dialog = ft.AlertDialog(
                     title=ft.Text(
-                        "👥 出席者一覧",
+                        "みんなの出欠",
                         size=20,
                         weight=ft.FontWeight.BOLD,
                     ),
@@ -2607,41 +3686,145 @@ def main(page: ft.Page):
 
                 page.show_dialog(attendees_dialog)
 
-            def save_status(status):
+            def save_status(status, time=None):
 
-                attendance_ref.set(
-                    {
-                        "practice_id": practice_id,
-                        "user_id": current_user_id,
-                        "status": status,
-                    }
-                )
+                new_attendance = {
+                    "practice_id": practice_id,
+                    "user_id": current_user_id,
+                    "status": status,
+                }
 
-                attendance_message.value = f"出欠を「{status}」にしました！"
-                attendance_message.color = ft.Colors.GREEN
+                if time:
+                    new_attendance["time"] = time
 
-                summary_message.value = build_summary_text(
-                    get_attendance_counts(practice_id)
-                )
+                attendance_ref.set(new_attendance)
 
                 detail_dialog.open = False
-
                 page.update()
 
-                # カレンダーの色と「次の練習」を最新にする
-                show_home()
+                # カレンダーと練習のカードを最新にする
+                # （★見ていた月のまま戻る）
+                show_home(current_year, current_month)
+
+                # ★登録できたことを画面の下に表示する
+                page.show_dialog(
+                    ft.SnackBar(
+                        ft.Text(
+                            f"✅ {practice_date} を"
+                            f"「{status_with_time(new_attendance)}」で登録しました",
+                            color=ft.Colors.WHITE,
+                        ),
+                        bgcolor=TEXT_OK,
+                    )
+                )
+
+            # ---- ★出欠ボタン（登録済みのものは塗りつぶしとチェックで目立たせる） ----
+
+            status_buttons = {}
+
+            def highlight(selected):
+                for status, button in status_buttons.items():
+                    on = status == selected
+                    button.bgcolor = (
+                        STATUS_COLORS[status] if on else ft.Colors.WHITE
+                    )
+                    button.content.color = (
+                        STATUS_TEXT_COLORS[status] if on else TEXT_MAIN
+                    )
+                    button.content.value = ("✓ " if on else "") + status
+
+            # ---- ★遅刻・早退の時間 ----
+
+            choosing = {"status": None}
+
+            time_dd = ft.Dropdown(
+                filled=True,
+                fill_color=ft.Colors.WHITE,
+                width=230,
+                options=[
+                    ft.dropdown.Option("未定"),
+                    *[
+                        ft.dropdown.Option(t)
+                        for t in time_choices(start_time, end_time)
+                    ],
+                ],
+            )
+
+            def register_with_time(e):
+                if not time_dd.value:
+                    attendance_message.value = (
+                        "⚠ 時間を選んでください（わからなければ「未定」）"
+                    )
+                    attendance_message.color = RED
+                    page.update()
+                    return
+                save_status(choosing["status"], time_dd.value)
+
+            time_button = ft.FilledButton(
+                "登録する",
+                width=230, on_click=register_with_time
+            )
+
+            time_column = ft.Column(
+                [time_dd, time_button], spacing=8, visible=False
+            )
+
+            def choose(status):
+
+                if status in ("出席", "欠席"):
+                    save_status(status)
+                    return
+
+                choosing["status"] = status
+
+                saved_time = (
+                    attendance.get("time")
+                    if attendance and attendance.get("status") == status
+                    else None
+                )
+                time_dd.value = saved_time
+                time_dd.label = (
+                    "何時に到着する？" if status == "遅刻" else "何時に帰る？"
+                )
+                time_button.content = f"「{status}」で登録する"
+                time_column.visible = True
+
+                attendance_message.value = (
+                    f"⚠ まだ{status}は登録されていません。"
+                    "時間を選んで「登録する」を押してください"
+                )
+                attendance_message.color = TEXT_WARN
+
+                highlight(status)
+                page.update()
+
+            for status in ("出席", "欠席", "遅刻", "早退"):
+                status_buttons[status] = ft.Container(
+                    content=ft.Text(
+                        status, size=16, weight=ft.FontWeight.BOLD
+                    ),
+                    width=110,
+                    height=46,
+                    border=ft.Border.all(2, STATUS_COLORS[status]),
+                    border_radius=14,
+                    alignment=ft.Alignment(0, 0),
+                    ink=True,
+                    on_click=lambda e, st=status: choose(st),
+                )
+
+            highlight(attendance.get("status") if attendance else None)
 
             detail_dialog = ft.AlertDialog(
                 title=ft.Text(
-                    "🎵 練習詳細",
+                    "練習詳細",
                     size=22,
                     weight=ft.FontWeight.BOLD,
                 ),
                 content=ft.Column(
                     controls=[
-                        ft.Text(f"📅 {practice_date}", size=17),
-                        ft.Text(f"⏰ {start_time} ～ {end_time}", size=17),
-                        ft.Text(f"📍 {location}", size=17),
+                        ft.Text(f"{practice_date}", size=17),
+                        ft.Text(f"{start_time} ～ {end_time}", size=17),
+                        ft.Text(f"{location}", size=17),
                         ft.Divider(),
                         ft.Text(
                             "練習内容",
@@ -2654,20 +3837,27 @@ def main(page: ft.Page):
                         ),
                         ft.Divider(),
                         ft.Text(
-                            "👤 あなたの出欠",
+                            "あなたの出欠",
                             size=17,
                             weight=ft.FontWeight.BOLD,
                         ),
                         attendance_message,
+                        ft.Row(
+                            list(status_buttons.values()),
+                            wrap=True,
+                            spacing=10,
+                            run_spacing=10,
+                        ),
+                        time_column,
                         ft.Divider(),
                         ft.Text(
-                            "👥 出席状況",
+                            "出席状況",
                             size=17,
                             weight=ft.FontWeight.BOLD,
                         ),
                         summary_message,
                         ft.OutlinedButton(
-                            "出席者を見る",
+                            "みんなの出欠を見る",
                             on_click=show_attendees_list,
                         ),
                     ],
@@ -2676,22 +3866,6 @@ def main(page: ft.Page):
                     scroll=ft.ScrollMode.AUTO,
                 ),
                 actions=[
-                    ft.TextButton(
-                        content="🟢 出席",
-                        on_click=lambda e: save_status("出席"),
-                    ),
-                    ft.TextButton(
-                        content="🔴 欠席",
-                        on_click=lambda e: save_status("欠席"),
-                    ),
-                    ft.TextButton(
-                        content="🟡 遅刻",
-                        on_click=lambda e: save_status("遅刻"),
-                    ),
-                    ft.TextButton(
-                        content="🔵 早退",
-                        on_click=lambda e: save_status("早退"),
-                    ),
                     ft.TextButton(
                         content="閉じる",
                         on_click=close_dialog,
@@ -2727,8 +3901,8 @@ def main(page: ft.Page):
                 ("水", None),
                 ("木", None),
                 ("金", None),
-                ("土", ft.Colors.BLUE),
-                ("日", ft.Colors.RED),
+                ("土", "#2F74A3"),
+                ("日", RED),
             ]:
                 weekday_cells.append(
                     ft.Container(
@@ -2766,38 +3940,89 @@ def main(page: ft.Page):
                     day_practices = practice_dict.get(date_string, [])
 
                     # 練習がある日は、自分の出欠で色分けする
+                    # （同じ日に2回練習があるときは、未回答の方を優先して表示）
                     bg = None
+                    status = None
+                    target = None
                     if day_practices:
-                        status = my_status.get(day_practices[0][0])
+                        target = next(
+                            (
+                                p
+                                for p in day_practices
+                                if p[0] not in my_attendance
+                            ),
+                            day_practices[0],
+                        )
+                        status = my_attendance.get(target[0], {}).get("status")
                         bg = STATUS_COLORS.get(status, STATUS_COLORS[None])
+
+                    number_color = TEXT_MAIN
+                    if day_practices and status is not None:
+                        number_color = STATUS_TEXT_COLORS.get(status, TEXT_MAIN)
 
                     is_today = date_string == today_str
 
+                    day_lines = [
+                        ft.Text(
+                            str(day),
+                            size=15,
+                            weight=(
+                                ft.FontWeight.BOLD
+                                if day_practices or is_today
+                                else ft.FontWeight.NORMAL
+                            ),
+                            color=number_color,
+                            height=20,
+                        )
+                    ]
+
+                    # ★練習がある日は「出・遅・早・欠・未」の文字も出す
+                    if day_practices:
+                        day_lines.append(
+                            ft.Text(
+                                STATUS_MARKS.get(status, ""),
+                                size=11,
+                                weight=ft.FontWeight.BOLD,
+                                color=STATUS_TEXT_COLORS.get(status, TEXT_MAIN),
+                                height=15,
+                            )
+                        )
+
+                    # ★未回答の日は赤い枠だけにして、登録済みと区別する
+                    circle = ft.Container(
+                        content=ft.Column(
+                            day_lines,
+                            spacing=0,
+                            alignment=ft.MainAxisAlignment.CENTER,
+                            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                        width=cell_w - 6,
+                        height=cell_h - 6,
+                        bgcolor=bg,
+                        border_radius=cell_w,
+                        border=(
+                            ft.Border.all(2, TEXT_WARN)
+                            if day_practices and status is None
+                            else None
+                        ),
+                        alignment=ft.Alignment(0, 0),
+                    )
+
+                    # 今日は紺の四角の枠で囲む
                     week_controls.append(
                         ft.Container(
-                            content=ft.Text(
-                                str(day),
-                                size=15,
-                                weight=(
-                                    ft.FontWeight.BOLD
-                                    if day_practices or is_today
-                                    else ft.FontWeight.NORMAL
-                                ),
-                                text_align=ft.TextAlign.CENTER,
-                            ),
-                            width=cell_w - 4,
-                            height=cell_h - 4,
-                            margin=2,
-                            bgcolor=bg,
-                            border_radius=cell_w,
+                            content=circle,
+                            width=cell_w,
+                            height=cell_h,
+                            border_radius=14,
                             border=(
-                                ft.Border.all(2, ft.Colors.BLUE)
+                                ft.Border.all(2, NAVY)
                                 if is_today
                                 else None
                             ),
                             alignment=ft.Alignment(0, 0),
                             on_click=(
-                                (lambda e, p=day_practices[0]:
+                                (lambda e, p=target:
                                     show_practice_detail(p))
                                 if day_practices
                                 else None
@@ -2821,17 +4046,21 @@ def main(page: ft.Page):
 
         today = datetime.date.today()
 
-        current_year = today.year
-        current_month = today.month
+        current_year = year or today.year
+        current_month = month or today.month
 
         def update_calendar():
 
-            calendar_title.value = f"{current_year}年{current_month}月"
+            calendar_title.value = f"{current_month}月"
+
+            calendar_year.value = str(current_year)
 
             calendar_container.content = create_calendar(
                 current_year,
                 current_month,
             )
+
+            practice_list.controls = build_practice_cards()
 
             page.update()
 
@@ -2860,10 +4089,12 @@ def main(page: ft.Page):
             update_calendar()
 
         calendar_title = ft.Text(
-            f"{current_year}年{current_month}月",
-            size=18,
+            f"{current_month}月",
+            size=26,
             weight=ft.FontWeight.BOLD,
+            color=NAVY,
         )
+        calendar_year = ft.Text(str(current_year), size=14, color=TEXT_SUB)
 
         calendar_container = ft.Container(
             content=create_calendar(current_year, current_month),
@@ -2878,15 +4109,21 @@ def main(page: ft.Page):
                             height=12,
                             border_radius=6,
                             bgcolor=STATUS_COLORS[key],
+                            border=(
+                                ft.Border.all(2, TEXT_WARN)
+                                if key is None
+                                else None
+                            ),
                         ),
-                        ft.Text(text, size=11),
+                        ft.Text(text, size=12),
                     ],
                     spacing=3,
                 )
                 for key, text in [
                     (None, "未回答"),
                     ("出席", "出席"),
-                    ("遅刻", "遅刻/早退"),
+                    ("遅刻", "遅刻"),
+                    ("早退", "早退"),
                     ("欠席", "欠席"),
                 ]
             ],
@@ -2894,145 +4131,218 @@ def main(page: ft.Page):
             spacing=10,
         )
 
-        # ---- 次の練習カード ----
+        # ---- ★カレンダーの下に並べる練習のカード ----
 
         today_str = today.strftime("%Y/%m/%d")
-        upcoming = [p for p in get_practices() if p[1] >= today_str]
+        all_practices = get_practices()
+        upcoming = [p for p in all_practices if p[1] >= today_str]
+        next_id = upcoming[0][0] if upcoming else None
+        unanswered = [p for p in upcoming if p[0] not in my_attendance]
 
-        if upcoming:
-            nxt = upcoming[0]
-            nxt_status = my_status.get(nxt[0], "未回答")
-            next_card_body = ft.Column(
-                [
-                    ft.Text("次の練習", size=12, color=ft.Colors.GREY_700),
-                    ft.Text(
-                        f"{nxt[1]}　{nxt[2]}〜{nxt[3]}",
-                        size=17,
-                        weight=ft.FontWeight.BOLD,
-                    ),
-                    ft.Text(f"📍 {nxt[4]}", size=13),
-                    ft.Text(
-                        f"あなたの出欠：{nxt_status}　（タップで回答）",
-                        size=13,
-                        color=(
-                            ft.Colors.ORANGE_800
-                            if nxt_status == "未回答"
-                            else ft.Colors.GREEN_800
-                        ),
-                    ),
-                ],
-                spacing=2,
-            )
-            next_on_click = lambda e, p=nxt: show_practice_detail(p)
-        else:
-            next_card_body = ft.Text(
-                "予定されている練習はまだありません", size=14
-            )
-            next_on_click = None
+        def practice_card(practice):
 
-        next_card = ft.Container(
-            content=next_card_body,
-            padding=14,
-            width=CONTENT_WIDTH,
-            bgcolor=ft.Colors.WHITE,
-            border_radius=14,
-            border=ft.Border.all(1, "#E0E0E0"),
-            on_click=next_on_click,
-        )
+            attendance = my_attendance.get(practice[0])
+            date = datetime.datetime.strptime(practice[1], "%Y/%m/%d")
 
-        # ---- メニュー（2列のタイル） ----
-
-        def tile(icon, label, on_click, highlight=False):
-            return ft.Container(
-                content=ft.Column(
-                    [
-                        ft.Text(icon, size=24),
-                        ft.Text(
-                            label,
-                            size=13,
-                            weight=ft.FontWeight.BOLD,
-                            text_align=ft.TextAlign.CENTER,
-                        ),
-                    ],
-                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                    spacing=2,
+            title_row = [
+                ft.Text(
+                    f"{date.month}/{date.day}（{WEEKDAYS[date.weekday()]}）",
+                    size=16,
+                    weight=ft.FontWeight.BOLD,
+                    color=NAVY,
                 ),
-                width=(CONTENT_WIDTH - 10) / 2,
-                height=78,
-                padding=8,
-                alignment=ft.Alignment(0, 0),
-                bgcolor="#FFF3C4" if highlight else ft.Colors.WHITE,
-                border_radius=14,
-                border=ft.Border.all(1, "#E0E0E0"),
-                on_click=on_click,
-                ink=True,
-            )
-
-        tiles = [
-            tile("🎪", "イベント・曲", lambda e: show_events(), True),
-            tile("🏕", "合宿の出欠", lambda e: show_camp_survey()),
-            tile("🎶", "楽器歴", lambda e: show_instrument_years()),
-        ]
-
-        if is_admin:
-            tiles += [
-                tile("📅", "練習日を登録", lambda e: show_admin(), True),
-                tile("👥", "合宿に来る人", lambda e: show_camp_admin_view()),
-                tile("🔑", "合言葉", lambda e: show_passcode_settings()),
-                tile("⚙", "管理者管理", lambda e: show_admin_management()),
             ]
 
-        menu = ft.Row(
-            controls=tiles,
-            wrap=True,
-            spacing=10,
-            run_spacing=10,
-            width=CONTENT_WIDTH,
+            if practice[0] == next_id:
+                title_row.append(
+                    ft.Container(
+                        content=ft.Text(
+                            "次の練習",
+                            size=11,
+                            color=ft.Colors.WHITE,
+                            weight=ft.FontWeight.BOLD,
+                        ),
+                        bgcolor=RED,
+                        border_radius=4,
+                        padding=ft.Padding.symmetric(horizontal=6, vertical=2),
+                    )
+                )
+
+            return ft.Container(
+                content=ft.Row(
+                    [
+                        # 左：時間
+                        ft.Container(
+                            content=ft.Column(
+                                [
+                                    ft.Text(
+                                        time,
+                                        size=14,
+                                        color=ft.Colors.WHITE,
+                                        weight=ft.FontWeight.BOLD,
+                                    )
+                                    for time in (practice[2], practice[3])
+                                ],
+                                spacing=12,
+                                alignment=ft.MainAxisAlignment.CENTER,
+                                horizontal_alignment=(
+                                    ft.CrossAxisAlignment.CENTER
+                                ),
+                            ),
+                            width=68,
+                            height=92,
+                            bgcolor=NAVY,
+                            border_radius=ft.BorderRadius.only(
+                                top_left=13, bottom_left=13
+                            ),
+                            alignment=ft.Alignment(0, 0),
+                        ),
+                        # 右：日付・場所・自分の出欠
+                        ft.Column(
+                            [
+                                ft.Row(title_row, spacing=8),
+                                ft.Text(
+                                    "　".join(
+                                        t
+                                        for t in (practice[4], practice[5])
+                                        if t
+                                    ),
+                                    size=13,
+                                    max_lines=1,
+                                    overflow=ft.TextOverflow.ELLIPSIS,
+                                ),
+                                ft.Text(
+                                    (
+                                        "✅ " + status_with_time(attendance)
+                                        if attendance
+                                        else "⚠ 未回答（タップで登録）"
+                                    ),
+                                    size=13,
+                                    weight=ft.FontWeight.BOLD,
+                                    color=TEXT_OK if attendance else TEXT_WARN,
+                                ),
+                            ],
+                            spacing=4,
+                            expand=True,
+                            alignment=ft.MainAxisAlignment.CENTER,
+                        ),
+                        ft.Icon(ft.Icons.CHEVRON_RIGHT, color=NAVY),
+                    ],
+                    spacing=12,
+                ),
+                width=CONTENT_WIDTH,
+                height=94,
+                bgcolor=ft.Colors.WHITE,
+                border_radius=14,
+                border=ft.Border.all(1, LINE),
+                ink=True,
+                on_click=lambda e: show_practice_detail(practice),
+            )
+
+        def build_practice_cards():
+
+            prefix = f"{current_year:04d}/{current_month:02d}/"
+            rows = [p for p in all_practices if p[1].startswith(prefix)]
+
+            # 今月は、終わった練習を省いて今日からの分だけ並べる
+            if (current_year, current_month) == (today.year, today.month):
+                rows = [p for p in rows if p[1] >= today_str]
+
+            if not rows:
+                return [ft.Text("この月の予定はありません", size=14)]
+
+            return [practice_card(p) for p in rows]
+
+        practice_list = ft.Column(build_practice_cards(), spacing=10)
+
+        # ---- ヘッダー（未回答があるとベルに赤い丸がつく） ----
+
+        def open_unanswered(e):
+            if unanswered:
+                show_practice_detail(unanswered[0])
+
+        bell = ft.Stack(
+            [
+                ft.IconButton(
+                    icon=ft.Icons.NOTIFICATIONS_OUTLINED,
+                    icon_color=NAVY,
+                    on_click=open_unanswered,
+                ),
+                ft.Container(
+                    width=10,
+                    height=10,
+                    border_radius=5,
+                    bgcolor=RED,
+                    right=9,
+                    top=8,
+                    visible=bool(unanswered),
+                ),
+            ],
+            width=44,
+            height=44,
         )
-
-        # ---- ヘッダー ----
-
-        role_label = "管理者" if is_admin else "部員"
 
         header = ft.Row(
             controls=[
                 ft.Column(
                     [
                         ft.Text(
-                            "🎺 BandMatch",
-                            size=22,
+                            "BandMatch",
+                            size=20,
                             weight=ft.FontWeight.BOLD,
+                            color=NAVY,
                         ),
                         ft.Text(
-                            f"{current_user_name} さん（{role_label}）",
+                            f"{current_user_name} さん",
                             size=13,
-                            color=ft.Colors.GREY_700,
+                            color=TEXT_SUB,
                         ),
                     ],
                     spacing=0,
                 ),
-                ft.TextButton(
-                    "ログアウト",
-                    on_click=lambda e: show_login(),
-                ),
+                bell,
             ],
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
             width=CONTENT_WIDTH,
         )
 
-        calendar_card = ft.Container(
+        unanswered_banner = ft.Container(
+            content=ft.Text(
+                f"⚠ 未回答の練習が{len(unanswered)}件あります（タップで回答）",
+                size=14,
+                weight=ft.FontWeight.BOLD,
+                color=TEXT_WARN,
+            ),
+            width=CONTENT_WIDTH,
+            padding=10,
+            bgcolor="#FBECEA",
+            border_radius=14,
+            visible=bool(unanswered),
+            on_click=open_unanswered,
+        )
+
+        calendar_section = ft.Container(
             content=ft.Column(
                 [
                     ft.Row(
                         [
-                            ft.IconButton(
-                                icon=ft.Icons.CHEVRON_LEFT,
-                                on_click=previous_month,
+                            ft.Row(
+                                [calendar_title, calendar_year], spacing=8
                             ),
-                            calendar_title,
-                            ft.IconButton(
-                                icon=ft.Icons.CHEVRON_RIGHT,
-                                on_click=next_month,
+                            ft.Row(
+                                [
+                                    ft.IconButton(
+                                        icon=ft.Icons.ARROW_BACK,
+                                        icon_color=NAVY,
+                                        on_click=previous_month,
+                                    ),
+                                    ft.IconButton(
+                                        icon=ft.Icons.ARROW_FORWARD,
+                                        icon_color=NAVY,
+                                        on_click=next_month,
+                                    ),
+                                ],
+                                spacing=4,
                             ),
                         ],
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -3043,23 +4353,23 @@ def main(page: ft.Page):
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=4,
             ),
-            padding=10,
             width=CONTENT_WIDTH,
+            padding=ft.Padding.only(left=12, right=6, top=6, bottom=12),
             bgcolor=ft.Colors.WHITE,
-            border_radius=14,
-            border=ft.Border.all(1, "#E0E0E0"),
+            border_radius=18,
+            border=ft.Border.all(1, LINE),
         )
 
         page.add(
             ft.Column(
                 controls=[
                     header,
-                    next_card,
-                    menu,
-                    calendar_card,
+                    unanswered_banner,
+                    calendar_section,
+                    practice_list,
                 ],
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                spacing=12,
+                spacing=10,
                 scroll=ft.ScrollMode.AUTO,
                 expand=True,
             )
